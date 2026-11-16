@@ -1,5 +1,9 @@
 # Test plan
 
+## 0.3.20 scroll pagination diagnostic — baseline passed 2026-11-16
+
+Run `scripts/scroll-pagination-ui-e2e.cjs` with150 isolated synthetic assets. Verify custom64 pages contain64/64/22 unique assets, next/previous buttons are fully inside the viewport at scroll bottom and receive actual pointer clicks, page turns return to the top, and search resets pages. Cover modern/classic layouts at1480×940 and850×600, preset24 and process restart. Exactly64 matching assets must all be mounted, their last card reachable, and the redundant single-page pager hidden. Distinguish current filtered count from the whole-library footer. All7 groups passed on unchanged0.3.20 source, zero page errors, evidence `test-output/scroll-pagination-baseline/result.json`; no production fix or new release was required by this reproduction.
+
 ## 0.3.20 public package verification — completed 2026-11-16
 
 The user's explicit installer/publication request superseded the earlier local-only delivery boundary below. Existing final741/741 Node tests and40 fixed-EXE flows were reviewed; final package changes were documentation and third-party notices. Installer and portable were built from source commit `1ef1cf5f33a79511f0f32c35562f1eb456577165`. Audits matched171 source/ASAR files,6 demo FLA,12 plugin files and169 extracted installer runtime files. The existing Adobe-verified11-file plugin signature was retained. The NSIS wizard was not run.

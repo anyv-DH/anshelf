@@ -6,7 +6,8 @@ const root = path.resolve(__dirname, '..');
 const builder = path.dirname(require.resolve('electron-builder'));
 const lib = path.dirname(require.resolve('app-builder-lib', { paths: [builder] }));
 const asar = require(require.resolve('@electron/asar', { paths: [lib] }));
-const release = path.join(root, 'release/win-unpacked');
+const output = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, 'release');
+const release = path.join(output, 'win-unpacked');
 const archive = path.join(release, 'resources/app.asar');
 assert.deepEqual(fs.readFileSync(path.join(release,'resources/StageTarget/stage-target.exe')),fs.readFileSync(path.join(root,'desktop/native/stage-target.exe')),'External stage helper matches final build');
 const config = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -35,5 +36,5 @@ for (const file of pluginFiles) assert.deepEqual(fs.readFileSync(path.join(relea
 for (const file of ['JSZip.txt', 'pako.txt', 'gifenc.txt', 'Electron.txt']) assert.ok(fs.statSync(path.join(release, 'resources/licenses', file)).size > 100);
 const executableName = (config.build.executableName || config.build.productName) + '.exe';
 assert.ok(fs.statSync(path.join(release, executableName)).size > 1000000);
-for (const filename of [`${config.build.productName} ${config.version}.exe`, `${config.build.productName} Setup ${config.version}.exe`]) assert.ok(fs.statSync(path.join(root, 'release', filename)).size > 1000000);
+for (const filename of [`${config.build.productName} ${config.version}.exe`, `${config.build.productName} Setup ${config.version}.exe`]) assert.ok(fs.statSync(path.join(output, filename)).size > 1000000);
 console.log(JSON.stringify({ passed: true, product: config.build.productName, appId: config.build.appId, version: config.version, executable: executableName, packagedFilesMatchSource: files.length, demoFilesMatchSource: demoFiles.length, pluginFilesMatchSource: pluginFiles.length, licensesIncluded: 4, projectNoticesIncluded: 3 }, null, 2));

@@ -34,6 +34,9 @@ async function main() {
       ipcMain.handle('shelf:update-launch', (_event, ...args) => { globalThis.downloadUiTest.calls.push({ method: 'launch', args }); if (globalThis.downloadUiTest.launchFail) throw new Error('更新文件校验失败，请重新下载'); return true; });
       ipcMain.handle('shelf:update-reveal', (_event, ...args) => { globalThis.downloadUiTest.calls.push({ method: 'reveal', args }); return true; });
     }, context.version);
+    await page.locator('#onboarding-dialog[open]').waitFor();
+    await page.locator('#onboarding-dialog [data-onboarding-action="skip"]').click();
+    await page.locator('#onboarding-dialog').waitFor({ state: 'hidden' });
     const downloads = () => app.evaluate(() => globalThis.downloadUiTest.calls.filter(call => call.method === 'download').length);
     const launches = () => app.evaluate(() => globalThis.downloadUiTest.calls.filter(call => call.method === 'launch').length);
     const open = async () => { await page.locator('#workspace-tools > summary').click(); await page.locator('#app-update').click(); await page.locator('[data-update-download-controls]').waitFor({ state: 'visible' }); };
@@ -50,6 +53,9 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('[data-update-download-status]')?.textContent.includes('正在下载'));
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('shelf:update-progress', { received: 52428800, total: 104857600, percent: 50 }));
     await page.waitForFunction(() => document.querySelector('[data-update-download-status]')?.textContent.includes('50%'));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('shelf:update-progress', { received: 52428800, total: 104857600, percent: 50, reconnecting: true }));
+    await page.waitForFunction(() => /正在重新连接 50%/.test(document.querySelector('[data-update-download-status]')?.textContent));
+    checks.push('a stalled update shows reconnecting with the saved progress percentage');
     await page.locator('[data-action="close-dialog"]').click(); await open();
     assert.match(await page.locator('[data-update-download-status]').textContent(), /50%/);
     assert.equal(await downloads(), 1);
@@ -62,6 +68,8 @@ async function main() {
     await confirmDownload();
     await page.waitForFunction(() => document.querySelector('[data-update-download-status]')?.textContent.includes('下载失败'));
     assert.doesNotMatch(await page.locator('[data-update-download-status]').textContent(), /Error invoking/);
+    assert.match(await page.locator('[data-update-download-note]').textContent(), /官方下载页/);
+    assert.equal(await page.locator('[data-action="open-update-page"]').isVisible(), true);
     assert.equal(await page.locator('[data-update-action="download"]').isEnabled(), true);
     await app.evaluate(() => { globalThis.downloadUiTest.fail = false; });
     await confirmDownload(); await app.evaluate(() => globalThis.downloadUiTest.resolve());

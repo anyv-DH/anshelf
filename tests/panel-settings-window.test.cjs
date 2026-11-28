@@ -22,14 +22,14 @@ test('the requested Modeless import settings extension starts with its host wind
     'CEP must show the native settings window when it starts; unhiding HTML does not show a hidden host window');
 });
 
-test('the settings extension opens on request while the existing compact panel retains its identity and geometry', () => {
+test('the settings extension opens on request while the unified panel keeps the receiver identity with room for audio search', () => {
   const settings = extensionDispatch('com.anshelf.receiver.import-settings');
   assert.doesNotMatch(settings, /<StartOn\b|<Event\b|<Menu\b/,
     'the settings window must not auto-start with Animate or add a second panel menu');
   const panel = extensionDispatch('com.anshelf.receiver.panel');
   assert.match(panel, /<Type>\s*Panel\s*<\/Type>/);
-  assert.match(panel, /<Size>\s*<Height>88<\/Height>\s*<Width>48<\/Width>\s*<\/Size>/);
-  assert.match(panel, /<MinSize>\s*<Height>80<\/Height>\s*<Width>40<\/Width>\s*<\/MinSize>/);
+  assert.match(panel, /<Size>\s*<Height>540<\/Height>\s*<Width>460<\/Width>\s*<\/Size>/);
+  assert.match(panel, /<MinSize>\s*<Height>300<\/Height>\s*<Width>350<\/Width>\s*<\/MinSize>/);
 });
 
 function compactPanel({ open = true } = {}) {

@@ -63,6 +63,10 @@ class Bridge {
     this.maxAge = options.maxAge ?? HEARTBEAT_MAX_AGE;
   }
 
+  setPanelTheme(theme) {
+    atomicWrite(path.join(this.directory, 'panel-theme.json'), { version: 1, theme });
+  }
+
   sendStageDrop(asset, target) {
     return this.send(asset, target);
   }

@@ -1,5 +1,33 @@
 # Test plan
 
+## 0.3.26 统一面板、音频常用与配色
+
+- 浏览器使用真实本地 WAV／MP3 音频验证时长；宿主替身切换 24、25、30 fps 和无文档，验证按文档重算、取整、未知时长与实际 6px 滚动条。验证常用跨重开排序，不计入失败插入。
+- 从清单打开唯一可停靠入口，在 350×400 和 460×540 确认两个顶部按钮并排且显示在搜索框之上，没有收小。验证同页素材插入和音频插入互斥，保存设置可打开、确认或取消。
+- 在浏览器测试面板与导入设置读取同一配色，确认没有独立配色按钮。用隔离 Electron 素材库在「外观与布局」切换跟随与 AN 深灰，验证管理器主题独立，经真实共享文件由 CEP Queue 读取；重启管理器后再次同步已保存的方案。
+
+## 0.3.25 可停靠音频面板与原层插帧
+
+- 浏览器按 168×88、350×400、460×540 验证收小与展开；模拟宿主拒绝改尺寸，仍能切换。单排、双排验证实际坐标和重新打开的偏好；收小时试听不中断。重复验证 64 条分页、搜索、分类和插入前暂停。
+- JSFL 回归覆盖首帧、后续关键帧、普通延长帧及第二条图层，校验画面、播放头和图层数；覆盖已含声音和其延长帧、锁定或文件夹、补间区域、库元件复用及失败还原；同步必须读回为 `stream`，宿主拒绝时不能报成功。
+- 真实宿主验收：在独立临时文档运行音频探针；关闭该临时文档后验证原文档未变。Animate 重启后再验音符和独立菜单入口，拖进现有标签组、浮动和缩起。浏览器不能验证 Adobe 的停靠行为。
+
+## AN 面板布局（待发布）
+
+从 40×80 的主面板实际点击切换，在两种布局检查 40×80、48×88、180×120 和 320×160 的操作区域，确认按钮可达、无裁切；用键盘切回，并在每次重新打开面板后检查选择已记住。从单排和双排分别打开并关闭音频窗，确认未请求调整主面板尺寸。
+
+## 0.3.22 AN 音频试听与分类
+
+- 从 40×80 和 48×88 主面板实点音符，打开并关闭独立音频窗，校验主面板位置、尺寸及 CEP 不调用主面板调整尺寸接口。
+- 用真实 Library API 在隔离目录导入音频并创建、重命名多级分类，确认 CEP Queue 读取同一索引和管理副本，源文件不变。测试删除、越界路径和只可试听的格式。
+- 使用浏览器执行实际音频解码和播放，检查计时、切换、暂停、停止和插入前暂停，验证分类筛选、折叠、刷新、多分类和分页。检查 350×400 与 460×540 两种窗口中的可达性和长名称。单独记录实际宿主与浏览器的验证边界。
+
+## 0.3.21 音频快插与监控目录
+
+- 隔离素材库验证监控配置持久化、启动补收、正在下载和临时扩展名、重复去重且不重分类、暂停/恢复/移除、源文件不变。桌面窗口验证两个入口、目录选择结果、自动入库与状态。
+- 验证 CEP 本地索引、非音频及越界路径过滤、已移除文件重验、中文标签搜索、多页、不可插入格式、插入回执。JSFL 契约测试覆盖首帧、非首帧、原层不变、声音元件复用、失败回滚及未打开 AN 文档。
+- 在隔离 Animate 文档另测实际声音导入与时间轴播放。浏览器模拟、JSFL 契约测试及 Adobe 签名验证不代替真实宿主结果。
+
 ## 0.3.20 scroll pagination diagnostic — baseline passed 2026-11-16
 
 Run `scripts/scroll-pagination-ui-e2e.cjs` with150 isolated synthetic assets. Verify custom64 pages contain64/64/22 unique assets, next/previous buttons are fully inside the viewport at scroll bottom and receive actual pointer clicks, page turns return to the top, and search resets pages. Cover modern/classic layouts at1480×940 and850×600, preset24 and process restart. Exactly64 matching assets must all be mounted, their last card reachable, and the redundant single-page pager hidden. Distinguish current filtered count from the whole-library footer. All7 groups passed on unchanged0.3.20 source, zero page errors, evidence `test-output/scroll-pagination-baseline/result.json`; no production fix or new release was required by this reproduction.

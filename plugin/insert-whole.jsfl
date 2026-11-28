@@ -163,6 +163,178 @@ function AnShelfImportImage(requestJson, trustedRootURI) {
     return AnShelfJSON(result);
 }
 
+function AnShelfAudioFrame(timeline, layerIndex, frame) {
+    var layer = timeline.layers[layerIndex];
+    if (!layer || (layer.layerType !== "normal" && layer.layerType !== "masked" && layer.layerType !== "guided")) {
+        throw new Error("请选择可编辑的内容图层，不能插入到文件夹、引导层或遮罩层");
+    }
+    for (var parent = layer; parent; parent = parent.parentLayer) {
+        if (parent.locked) throw new Error("所选图层已锁定，请解锁后再插入");
+    }
+    var cell = layer.frames[frame], start = cell && layer.frames[cell.startFrame];
+    if (!cell || !start) throw new Error("请选择所选图层内有效的帧");
+    if (cell.startFrame !== frame && (start.tweenType !== "none" || (start.isMotionObject && start.isMotionObject()))) {
+        throw new Error("当前帧位于补间中，请选择已有关键帧，以免改变动画");
+    }
+    return cell;
+}
+
+// Animate exposes the sound on every cell in a held span, including the tail
+// after it has finished. Only the keyframe owns the binding.
+function AnShelfBoundSound(cell) {
+    var item = cell && cell.soundLibraryItem;
+    return item && item.itemType === "sound" && item.name ? item : null;
+}
+
+function AnShelfAudioScratchDirectory(rootURI, id) {
+    if (typeof id !== "string" || !/^audio-check-[A-Za-z0-9]{6}$/.test(id)) throw new Error("无法准备本机音频临时目录，请检查素材库写入权限");
+    var directory = rootURI + "/bridge/" + id;
+    if (!FLfile.exists(directory)) throw new Error("本机音频临时目录不存在，请重试");
+    return directory;
+}
+
+function AnShelfCheckAudioPosition(target, timeline, layer, frame, request, rootURI, result, afterImport) {
+    var cell = AnShelfAudioFrame(timeline, layer, frame);
+    var row = timeline.layers[layer], start = row.frames[cell.startFrame], sound = AnShelfBoundSound(start);
+    var positionName = "「" + row.name + "」第 " + (frame + 1) + " 帧";
+    var previous = request.previousAudio, position;
+    if (cell.startFrame !== frame && sound) {
+        var limits = typeof start.getSoundEnvelopeLimits === "function" ? start.getSoundEnvelopeLimits() : null;
+        position = AnShelfJSON({ document: target.id, timeline: timeline.name, layer: layer, layerName: row.name, frame: frame,
+            rate: target.frameRate, start: cell.startFrame, span: start.duration, sound: sound.name, modified: sound.lastModifiedDate,
+            sync: start.soundSync, repeat: start.soundLoop, loopMode: start.soundLoopMode, trimStart: limits && limits.start, trimEnd: limits && limits.end });
+    }
+    if (previous && previous.position !== position) throw new Error("检查期间 AN 插入位置已变化，请重新点击插入");
+    if (cell.startFrame === frame || !sound) {
+        if (sound || start.soundName || AnShelfBoundSound(cell)) throw new Error(positionName + "已有音频，请选择其他帧");
+        return true;
+    }
+    var conflict = positionName + "已有音频帧段（从第 " + (cell.startFrame + 1) + " 帧开始）";
+    if (start.soundSync === "stop") return true;
+    var count = Number(start.soundLoop), rate = Number(target.frameRate);
+    if (start.soundLoopMode !== "repeat" || !isFinite(count) || count < 1 || !isFinite(rate) || rate <= 0) throw new Error(conflict + "，请选用空白关键帧");
+    var trimStart = limits && typeof limits.start === "number" && limits.start > 0 ? limits.start / 44100 : 0;
+    // Animate returns 0x3fffffff when the envelope has no explicit end trim.
+    var trimEnd = limits && typeof limits.end === "number" && limits.end > 0 && limits.end < 1073741823 ? limits.end / 44100 : Infinity;
+    var seconds = previous && typeof previous.seconds === "number" && isFinite(previous.seconds) && previous.seconds > 0 ? previous.seconds : Infinity;
+    var duration = Math.min(seconds, trimEnd) - trimStart;
+    // Round up so a partial frame of the older sound is still protected.
+    if (duration > 0 && frame - cell.startFrame >= Math.ceil(duration * count * rate)) return true;
+    if (previous || afterImport || !request.audioCheck) throw new Error(conflict + "；请选择声音结束后的空白关键帧");
+    var dir = AnShelfAudioScratchDirectory(rootURI, request.audioCheck);
+    var format = sound.originalCompressionType === "MP3" ? "mp3" : "wav";
+    var file = dir + "/previous." + format;
+    if (FLfile.exists(file) || typeof sound.exportToFile !== "function" || !sound.exportToFile(file)) {
+        throw new Error(conflict + "，无法读取旧音频时长；请选择空白关键帧");
+    }
+    result.probeFormat = format;
+    result.probePosition = position;
+    return false;
+}
+
+function AnShelfInsertAudio(requestJson, trustedRootURI) {
+    var result = { version: 1, ok: false }, target, timeline, library, frame, layer;
+    var importedName = null, item = null, splitFrom = null, bindingAttempted = false, stagedURI = null;
+    try {
+        var request = AnShelfParseJSON(requestJson);
+        AnShelfRequireInside(request.sourceURI, trustedRootURI, "assets/");
+        var relative = AnShelfURI(request.sourceURI).substring(AnShelfURI(trustedRootURI).length + 8);
+        var segments = relative.split("/"), filename = segments[segments.length - 1];
+        var managed = /^[a-f0-9]{64}\.(wav|mp3)$/.test(relative);
+        var copy = segments.length === 2 && /^[a-f0-9-]{36}$/.test(segments[0]) && /^[^:\x00-\x1f]+\.(wav|mp3)$/.test(filename);
+        if ((!managed && !copy) || !FLfile.exists(request.sourceURI)) throw new Error("库中缺少可插入的 WAV 或 MP3 文件");
+        target = fl.getDocumentDOM();
+        if (!target) throw new Error("请先在 AN 中打开文档，并将播放头移到目标帧");
+        timeline = target.getTimeline(); library = target.library;
+        frame = timeline.currentFrame; layer = timeline.currentLayer;
+        if (!AnShelfCheckAudioPosition(target, timeline, layer, frame, request, trustedRootURI, result, false)) return AnShelfJSON(result);
+        var folder = "AnShelfAudio/" + (copy ? segments[0] : relative.replace(/\./g, "-")), before = {}, i;
+        for (i = 0; i < library.items.length; i++) {
+            var existing = library.items[i];
+            before["$" + existing.name.toLowerCase()] = true;
+            if (existing.itemType === "sound" && existing.name.indexOf(folder + "/") === 0) item = existing;
+        }
+        if (!item) {
+            var importURI = request.sourceURI;
+            if (before["$" + filename]) {
+                // Animate imports by basename at the library root. Use a unique local
+                // copy only when that name already belongs to another library item.
+                var scratch = AnShelfAudioScratchDirectory(trustedRootURI, request.audioCheck);
+                var stagedName = "anshelf-" + request.audioCheck + filename.substring(filename.lastIndexOf("."));
+                var candidateURI = scratch + "/" + stagedName;
+                if (before["$" + stagedName.toLowerCase()] || FLfile.exists(candidateURI)) throw new Error("本次音频临时名称已占用，请重新点击插入");
+                stagedURI = candidateURI;
+                if (!FLfile.copy(request.sourceURI, stagedURI)) throw new Error("无法准备同名音频的临时副本，请检查素材库写入权限");
+                importURI = stagedURI;
+            }
+            target.importFile(importURI, true, false, false);
+            for (i = 0; i < library.items.length; i++) {
+                var added = library.items[i];
+                if (added.itemType === "sound" && !before["$" + added.name.toLowerCase()]) { item = added; break; }
+            }
+            if (!item) throw new Error("AN 未能读取该音频，请检查文件编码");
+            importedName = item.name;
+            AnShelfFolders(library, folder);
+            if (library.moveToFolder(folder, importedName, false) === false) throw new Error("无法归类 AN 音频元件");
+            importedName = folder + "/" + importedName.substring(importedName.lastIndexOf("/") + 1);
+            item = AnShelfFindItem(library, importedName);
+            if (!item) throw new Error("无法定位新的音频元件");
+        }
+        if (fl.getDocumentDOM() !== target || target.getTimeline() !== timeline) throw new Error("当前文档或时间轴已切换，请重试");
+        AnShelfCheckAudioPosition(target, timeline, layer, frame, request, trustedRootURI, result, true);
+        var cell = timeline.layers[layer].frames[frame];
+        if (timeline.currentLayer !== layer) timeline.currentLayer = layer;
+        if (cell.startFrame !== frame) {
+            splitFrom = cell.startFrame;
+            timeline.insertKeyframe(frame);
+            cell = timeline.layers[layer].frames[frame];
+        }
+        if (!cell || cell.startFrame !== frame || AnShelfBoundSound(cell) || cell.soundName) throw new Error("无法在所选图层的当前帧建立可用关键帧");
+        bindingAttempted = true;
+        cell.soundLibraryItem = item;
+        if (!AnShelfBoundSound(cell) || cell.soundLibraryItem.name !== item.name) throw new Error("AN 未能把声音绑定到所选图层的当前帧");
+        cell.soundSync = "stream";
+        if (cell.soundSync !== "stream") throw new Error("AN 未能将声音设为数据流，请检查当前文档类型");
+        result.ok = true; result.frame = frame + 1;
+    } catch (error) {
+        result.error = String(error.message || error);
+        var safeToDeleteItem = !bindingAttempted;
+        if (splitFrom !== null || bindingAttempted) {
+            try {
+                if (fl.getDocumentDOM() !== target || target.getTimeline() !== timeline) throw new Error("时间轴已切换");
+                var current = timeline.layers[layer].frames[frame];
+                if (splitFrom !== null) {
+                    if (current && current.startFrame === frame) {
+                        if (timeline.currentLayer !== layer) timeline.currentLayer = layer;
+                        timeline.clearKeyframes(frame, frame + 1);
+                    }
+                    current = timeline.layers[layer].frames[frame];
+                    if (!current || current.startFrame !== splitFrom) throw new Error("无法撤回新建的关键帧");
+                } else if (AnShelfBoundSound(current) && current.soundLibraryItem.name === item.name) {
+                    current.soundName = "";
+                }
+                if (!current || (splitFrom === null && (AnShelfBoundSound(current) || current.soundName))) throw new Error("无法撤回本次音频");
+                safeToDeleteItem = true;
+            } catch (frameError) { result.error += "；请检查所选图层的当前帧"; }
+        }
+        try {
+            if (importedName && safeToDeleteItem && library.deleteItem(importedName) === false) throw new Error("无法删除本次元件");
+        } catch (itemError) { result.error += "；请检查新导入的元件"; }
+    } finally {
+        if (stagedURI) {
+            try { if (FLfile.exists(stagedURI)) FLfile.remove(stagedURI); } catch (cleanupError) {}
+        }
+        if (timeline && fl.getDocumentDOM() === target && target.getTimeline() === timeline) {
+            try {
+                if (timeline.currentLayer !== layer) timeline.currentLayer = layer;
+                if (timeline.currentFrame !== frame) timeline.currentFrame = frame;
+            } catch (restoreError) {}
+        }
+    }
+    return AnShelfJSON(result);
+}
+
+
 function AnShelfStageTimeline(doc) {
     for (var depth = 0; depth < 64; depth++) {
         var current = doc.getTimeline();

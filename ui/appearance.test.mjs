@@ -11,23 +11,23 @@ function storage(entries = {}) {
 
 test('appearance defaults to the new layout and preserves existing theme storage independently', () => {
   const empty = createAppearancePreferences({ getStorage: () => storage() });
-  assert.deepEqual(empty.get(), { layout: 'modern', theme: 'dark', previewBackground: 'checker' });
+  assert.deepEqual(empty.get(), { layout: 'modern', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' });
   const old = storage({ 'anshelf-theme': 'warm' });
-  assert.deepEqual(createAppearancePreferences({ getStorage: () => old }).get(), { layout: 'modern', theme: 'warm', previewBackground: 'checker' });
+  assert.deepEqual(createAppearancePreferences({ getStorage: () => old }).get(), { layout: 'modern', theme: 'warm', previewBackground: 'checker', anPanelPalette: 'follow' });
   const mixed = storage({ 'anshelf-theme': 'sage', 'anshelf-layout': 'classic' });
-  assert.deepEqual(createAppearancePreferences({ getStorage: () => mixed }).get(), { layout: 'classic', theme: 'sage', previewBackground: 'checker' });
+  assert.deepEqual(createAppearancePreferences({ getStorage: () => mixed }).get(), { layout: 'classic', theme: 'sage', previewBackground: 'checker', anPanelPalette: 'follow' });
 });
 
 test('layout and theme save separately, survive reopening, and return isolated snapshots', () => {
   const saved = storage();
   const preferences = createAppearancePreferences({ getStorage: () => saved });
   const first = preferences.setLayout('classic');
-  assert.deepEqual(first, { layout: 'classic', theme: 'dark', previewBackground: 'checker' });
-  assert.deepEqual(preferences.setTheme('paper'), { layout: 'classic', theme: 'paper', previewBackground: 'checker' });
+  assert.deepEqual(first, { layout: 'classic', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' });
+  assert.deepEqual(preferences.setTheme('paper'), { layout: 'classic', theme: 'paper', previewBackground: 'checker', anPanelPalette: 'follow' });
   assert.deepEqual(Object.fromEntries(saved.values), { 'anshelf-layout': 'classic', 'anshelf-theme': 'paper' });
   first.layout = 'modern';
   const snapshot = preferences.get(); snapshot.theme = 'dark';
-  assert.deepEqual(preferences.get(), { layout: 'classic', theme: 'paper', previewBackground: 'checker' });
+  assert.deepEqual(preferences.get(), { layout: 'classic', theme: 'paper', previewBackground: 'checker', anPanelPalette: 'follow' });
   assert.deepEqual(createAppearancePreferences({ getStorage: () => saved }).get(), preferences.get());
 });
 
@@ -35,23 +35,23 @@ test('invalid stored or requested choices cannot introduce an unsupported appear
   const saved = storage({ 'anshelf-theme': '{broken', 'anshelf-layout': 'unknown' });
   const preferences = createAppearancePreferences({ getStorage: () => saved });
   for (const invalid of ['', null, {}, 'light', '__proto__']) {
-    assert.deepEqual(preferences.setTheme(invalid), { layout: 'modern', theme: 'dark', previewBackground: 'checker' });
-    assert.deepEqual(preferences.setLayout(invalid), { layout: 'modern', theme: 'dark', previewBackground: 'checker' });
+    assert.deepEqual(preferences.setTheme(invalid), { layout: 'modern', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' });
+    assert.deepEqual(preferences.setLayout(invalid), { layout: 'modern', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' });
   }
   assert.deepEqual(Object.fromEntries(saved.values), { 'anshelf-theme': '{broken', 'anshelf-layout': 'unknown' });
 });
 
 test('unavailable storage retains session choices and one unreadable key does not hide the other', () => {
   const preferences = createAppearancePreferences({ getStorage: () => { throw new Error('blocked'); } });
-  assert.deepEqual(preferences.setTheme('slate'), { layout: 'modern', theme: 'slate', previewBackground: 'checker' });
-  assert.deepEqual(preferences.setLayout('classic'), { layout: 'classic', theme: 'slate', previewBackground: 'checker' });
+  assert.deepEqual(preferences.setTheme('slate'), { layout: 'modern', theme: 'slate', previewBackground: 'checker', anPanelPalette: 'follow' });
+  assert.deepEqual(preferences.setLayout('classic'), { layout: 'classic', theme: 'slate', previewBackground: 'checker', anPanelPalette: 'follow' });
   const partlyBroken = {
     getItem(key) { if (key === 'anshelf-layout') throw new Error('broken key'); return 'warm'; },
     setItem() { throw new Error('full'); },
   };
   const recovered = createAppearancePreferences({ getStorage: () => partlyBroken });
-  assert.deepEqual(recovered.get(), { layout: 'modern', theme: 'warm', previewBackground: 'checker' });
-  assert.deepEqual(recovered.setTheme('sage'), { layout: 'modern', theme: 'sage', previewBackground: 'checker' });
+  assert.deepEqual(recovered.get(), { layout: 'modern', theme: 'warm', previewBackground: 'checker', anPanelPalette: 'follow' });
+  assert.deepEqual(recovered.setTheme('sage'), { layout: 'modern', theme: 'sage', previewBackground: 'checker', anPanelPalette: 'follow' });
 });
 
 test('renderer palettes have the same fixed IDs and window background as the desktop contract', () => {
@@ -106,7 +106,7 @@ test('appearance dialog applies complete choices immediately and closing preserv
   assert.equal(document.activeElement.dataset.appearanceLayout, 'modern');
   click(find(node => node.dataset.appearanceLayout === 'classic')[0]);
   click(find(node => node.dataset.appearanceTheme === 'sage')[0]);
-  assert.deepEqual(changes, [{ layout: 'classic', theme: 'dark', previewBackground: 'checker' }, { layout: 'classic', theme: 'sage', previewBackground: 'checker' }]);
+  assert.deepEqual(changes, [{ layout: 'classic', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' }, { layout: 'classic', theme: 'sage', previewBackground: 'checker', anPanelPalette: 'follow' }]);
   assert.equal(find(node => node.dataset.appearanceLayout === 'classic')[0].attributes['aria-pressed'], 'true');
   assert.equal(find(node => node.dataset.appearanceTheme === 'dark')[0].attributes['aria-pressed'], 'false');
   assert.equal(find(node => node.dataset.action).length, 0, 'appearance must not trigger application delegated actions');
@@ -114,7 +114,7 @@ test('appearance dialog applies complete choices immediately and closing preserv
   assert.equal(event.defaultPrevented, true);
   assert.equal(dialog.open, false);
   assert.equal(document.activeElement, trigger);
-  assert.deepEqual(preferences.get(), { layout: 'classic', theme: 'sage', previewBackground: 'checker' });
+  assert.deepEqual(preferences.get(), { layout: 'classic', theme: 'sage', previewBackground: 'checker', anPanelPalette: 'follow' });
 });
 
 test('appearance uses an independent dialog, ignores padding clicks, and hands off to skin settings after closing', () => {
@@ -153,7 +153,7 @@ test('preview backgrounds persist independently from layout and theme and expose
   assert.equal(preferences.get().previewBackground, 'checker');
   for (const value of ['white', 'gray', 'dark', 'checker']) {
     const selected = preferences.setPreviewBackground(value);
-    assert.deepEqual(selected, { layout: 'classic', theme: 'warm', previewBackground: value });
+    assert.deepEqual(selected, { layout: 'classic', theme: 'warm', previewBackground: value, anPanelPalette: 'follow' });
     assert.equal(saved.values.get('anshelf-preview-background'), value);
     assert.deepEqual(createAppearancePreferences({ getStorage: () => saved }).get(), selected);
     selected.previewBackground = 'bad';
@@ -185,7 +185,7 @@ test('background choices apply immediately in the existing appearance dialog', (
   assert.deepEqual(choices.map(node => node.dataset.appearancePreviewBackground), ['checker', 'white', 'gray', 'dark']);
   assert.equal(choices[0].attributes['aria-pressed'], 'true');
   click(choices[1]);
-  assert.deepEqual(changes, [{ layout: 'modern', theme: 'dark', previewBackground: 'white' }]);
+  assert.deepEqual(changes, [{ layout: 'modern', theme: 'dark', previewBackground: 'white', anPanelPalette: 'follow' }]);
   assert.equal(choices[0].attributes['aria-pressed'], 'false');
   assert.equal(choices[1].attributes['aria-pressed'], 'true');
   assert.equal(document.querySelector('#appearance-dialog').open, true);
@@ -200,7 +200,7 @@ test('background choices apply immediately in the existing appearance dialog', (
 test('blue-white theme is selectable and persists without changing layout or preview background', () => {
   const saved = storage({ 'anshelf-layout': 'classic', 'anshelf-theme': 'warm', 'anshelf-preview-background': 'dark' });
   const preferences = createAppearancePreferences({ getStorage: () => saved });
-  assert.deepEqual(preferences.setTheme('bluewhite'), { layout: 'classic', theme: 'bluewhite', previewBackground: 'dark' });
+  assert.deepEqual(preferences.setTheme('bluewhite'), { layout: 'classic', theme: 'bluewhite', previewBackground: 'dark', anPanelPalette: 'follow' });
   assert.deepEqual(createAppearancePreferences({ getStorage: () => saved }).get(), preferences.get());
   const { appearance, changes, find } = fixture();
   appearance.open();
@@ -208,6 +208,25 @@ test('blue-white theme is selectable and persists without changing layout or pre
   assert.ok(choice, 'appearance offers the reference blue-white palette');
   click(choice);
   assert.equal(choice.attributes['aria-pressed'], 'true');
-  assert.deepEqual(changes, [{ layout: 'modern', theme: 'bluewhite', previewBackground: 'checker' }]);
+  assert.deepEqual(changes, [{ layout: 'modern', theme: 'bluewhite', previewBackground: 'checker', anPanelPalette: 'follow' }]);
   appearance.dispose();
+});
+
+test('the AN panel palette persists independently and the appearance dialog can return to following the manager', () => {
+  const { appearance, preferences, changes, find } = fixture();
+  appearance.open();
+  const gray = find(node => node.dataset.appearanceAnPanelPalette === 'animate')[0];
+  const follow = find(node => node.dataset.appearanceAnPanelPalette === 'follow')[0];
+  assert.equal(follow?.attributes['aria-pressed'], 'true');
+  click(gray);
+  assert.equal(gray.attributes['aria-pressed'], 'true');
+  assert.equal(changes.at(-1).anPanelPalette, 'animate');
+  assert.equal(changes.at(-1).theme, 'dark');
+  click(follow);
+  assert.equal(preferences.get().anPanelPalette, 'follow');
+  const saved = storage({ 'anshelf-theme': 'sage' });
+  createAppearancePreferences({ getStorage: () => saved }).setAnPanelPalette('animate');
+  const reopened = createAppearancePreferences({ getStorage: () => saved });
+  assert.equal(reopened.get().anPanelPalette, 'animate');
+  assert.equal(reopened.setTheme('warm').anPanelPalette, 'animate');
 });

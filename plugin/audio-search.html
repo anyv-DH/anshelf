@@ -1,0 +1,22 @@
+<!-- Copyright (c) 2026 安屿动画. Licensed under Apache-2.0; see NOTICE. -->
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; media-src file:"><title>安安素材管理器</title><link rel="stylesheet" href="style.css"></head>
+<body class="audio-search-window">
+<header class="receiver-actions" aria-label="素材操作">
+  <button id="add-current" type="button" data-state="ready" title="保存当前 AN 文档并加入素材库" disabled>保存并加入素材库</button>
+  <button id="insert" type="button" data-state="waiting" title="接收安安素材管理器发送的素材" disabled>插入素材</button>
+  <div class="receiver-feedback"><small id="add-current-status" aria-live="polite"></small><small id="insert-status" aria-live="polite">正在连接…</small></div>
+</header>
+<div id="audio-workspace">
+<form class="audio-search-form" role="search" aria-label="本地音频"><label for="audio-query" class="audio-sr-only">搜索音频</label><input id="audio-query" type="search" placeholder="搜索音频名、原文件名或标签" autocomplete="off" maxlength="120"><button id="audio-frequent" type="button" aria-pressed="false" title="按成功插入的次数查找常用音频">常用</button></form>
+<div class="audio-toolbar"><div class="audio-category-browser"><button id="audio-category-toggle" type="button" aria-expanded="false" aria-controls="audio-category-list"><span id="audio-category-label">分类：全部音频</span></button><div id="audio-category-list" role="group" aria-label="素材库音频分类" hidden></div></div><div class="audio-tools"><p id="audio-count"></p><button id="audio-layout" type="button" aria-label="双排音频列表" aria-pressed="false" title="切换音频列表的单排和双排">单排</button><button id="audio-refresh" type="button">刷新素材库</button></div></div>
+<ul id="audio-results" tabindex="0" aria-label="音频搜索结果"></ul>
+</div>
+<p id="audio-message" role="status" aria-live="polite"></p>
+<section id="audio-transport" aria-label="试听播放器" hidden>
+  <div class="audio-transport-line"><button id="audio-play-toggle" type="button" aria-label="继续试听">▶</button><strong id="audio-track"></strong><span id="audio-time">0:00 / —</span><button id="audio-stop" type="button" aria-label="停止试听" title="停止试听">×</button></div>
+  <input id="audio-seek" type="range" min="0" max="0" step="0.1" value="0" aria-label="试听进度" disabled>
+</section>
+<audio id="audio-preview" preload="none" hidden></audio>
+<footer><button id="audio-prev" type="button">上一页</button><span id="audio-page"></span><button id="audio-next" type="button">下一页</button></footer>
+<script src="panel.js"></script><script src="audio-search.js"></script></body></html>

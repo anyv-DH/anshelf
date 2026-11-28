@@ -25,7 +25,7 @@ export function mountUnifiedImport({ document, api = {}, state, closeDialog, ope
     }).join('') + '</div>';
   }
   function renderLauncher() {
-    render(heading('导入素材') + '<p class="dialog-copy">选择素材类型，再选择文件或文件夹。识别文件后，可以设置分类和预览。也可以直接把文件拖入窗口。</p>' + typeButtons('import-select-type') + '<div class="import-options"><button class="import-choice" data-action="select-import-files"><span class="choice-icon">' + icon('file', 23) + '</span><strong>选择文件</strong><small>可一次选择多个素材</small></button><button class="import-choice" data-action="select-import-folder"><span class="choice-icon">' + icon('folder', 23) + '</span><strong>选择文件夹</strong><small>查找文件夹中的素材</small></button></div><p class="import-drop-hint">' + icon('plus', 16) + ' 拖入文件后再配置，不会立即导入</p>', 'launcher');
+    render(heading('导入素材') + '<p class="dialog-copy">选择素材类型，再选择文件或文件夹。识别文件后，可以设置分类和预览。也可以直接把文件拖入窗口。</p>' + typeButtons('import-select-type') + '<div class="import-options"><button class="import-choice" data-action="select-import-files"><span class="choice-icon">' + icon('file', 23) + '</span><strong>选择文件</strong><small>可一次选择多个素材</small></button><button class="import-choice" data-action="select-import-folder"><span class="choice-icon">' + icon('folder', 23) + '</span><strong>选择文件夹</strong><small>查找文件夹中的素材</small></button></div><p class="import-drop-hint">' + icon('plus', 16) + ' 拖入文件后再配置，不会立即导入</p><button class="text-button" data-action="watch-folders">管理监控文件夹（自动导入）</button>', 'launcher');
   }
   async function open(mode) {
     await session.cancel();

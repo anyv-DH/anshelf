@@ -1,5 +1,36 @@
 # Architecture
 
+## 0.3.27 更新传输恢复
+
+`desktop/update-download.cjs` 对每次网络等待设置 25 秒无数据超时，总时限为 30 分钟；下载中断最多自动重连两次。再次从固定官方附件请求，支持 Range 时校验 Content-Range 并从已写入字节继续，不支持时清空部分文件后从头下载。所有字节始终按官方大小与 SHA256 校验，通过后才发布本地文件；终止或取消清理部分文件。更新窗口只接收进度与重连状态，不接收可执行路径或任意下载地址。不新增发布源或后台服务。
+
+## 0.3.26 统一 CEP 面板、音频元数据与配色
+
+CEP 每页获取至多 40 份经过验证的本机音频 URL，最多同时读取 3 份音频头部元数据。读出的时长在本次目录快照内缓存；换页、隐藏或关闭面板时中止未完成读取。JSFL 只读查询当前文档帧率，无可用文档时不估算帧数。常用历史只在插入回执成功后写入音频面板的本机浏览器存储，最多保留 300 个素材 ID。
+
+CEP 保留 `com.anshelf.receiver.panel`，入口为 `audio-search.html`，旧音频扩展 ID 退出清单。主控继续持有唯一的素材接收心跳和处理队列；音频插入与舞台插入、当前文档保存互斥。导入设置仍为独立的 `Modeless` 扩展，打开时验证文档和请求标识。
+
+新版素材管理器在启动和切换主题时原子写入 bridge 目录，只共享主题 ID。面板默认读取并校验该配置，缺失时用暗色。素材管理器在自己的外观设置中分别保存页面主题与 AN 插件配色，只把解析好的 AN 主题写到 bridge；面板和导入设置读取同一份配置。
+
+## 0.3.25 可停靠音频面板与原层插帧
+
+音频扩展保留原 ID 和本机桥接，CEP UI 类型改为 `Panel`，注册为独立菜单入口。工作区停靠和标签组由 Animate 管理。音频面板内收小仅折叠列表、搜索、分类和页码；请求浮动面板尺寸，失败时仍切换内容。列表的本地布局偏好独立于超级小主面板。
+
+JSFL 在导入前检查所选图层、帧和所属关键帧。命中普通延长帧时使用 `insertKeyframe` 复制已有画面；其余可编辑关键帧直接绑定音频。成功前读回并确认 `frame.soundSync` 为 `stream`；不接受数据流时按失败处理。已有声音与补间中间帧会被拒绝。失败时仅尝试还原本次新增的关键帧或绑定，未使用的本次音频元件才可移除。
+
+## AN 面板布局（待发布）
+
+主面板 CSS Grid 根据本地偏好切换布局。偏好只存放在 CEP 面板自己的 `localStorage`，无有效值时默认为单排，存储不可用时当前打开的面板仍可切换。两种布局都沿用原 CEP 尺寸，不调用宿主的面板调整尺寸接口。
+
+## 0.3.22 AN 音频试听与分类
+
+CEP 搜索窗从与管理器相同的本机索引投影出音频、分类关系和系统分类；保留多分类成员关系。选择分类时按后代聚合，音效和 BGM 的语义沿用管理器。每次点击刷新读取最新快照；试听和插入均按 ID 重新校验管理路径及文件。试听使用窗口内单个 HTML 音频播放器和经过转换的标准本机 file URL，CSP 只允许本机媒体；切换或关闭窗口时释放上一份音频。插入仍由 JSFL 写入当前时间轴，使用 AN 专用文件 URI。
+
+## 0.3.21 音频快插与监控文件夹
+
+- CEP Modeless 音频搜索窗只读本机 `library.json`，按名称、原名、标签筛选；点击插入时以 ID 重读索引，只接受素材库自管目录下的 WAV/MP3。JSFL 使用执行时的当前时间轴和播放头，新建音频层、绑定声音元件并返回实际帧号。声音元件以管理文件名隔离；重复插入可复用同一声音元件。无需管理器保持运行。
+- Electron 主进程仅通过原生目录选择器添加监控位置，设置和已处理指纹保存在本机的 `watched-folders.json`。串行扫描直属文件，两次连续同样的非空文件指纹才导入；下次启动补收，暂停后保持状态。自动导入经过既有 `host.api.importPaths` 和仅新增选项，不改变已在库的素材。拒绝库内、库上级、联接点和重叠监控，不做常驻监听或网络 IO。
+
 ## 0.3.20 offline feedback, community and clean-document import
 
 The tools menu exposes a separate feedback dialog alongside the existing voluntary-support dialog. Fixed author email and bundled QQ group QR are local presentation content. Copying the fixed email requires a user click and reports clipboard failure without claiming success; selecting the visible address remains possible. There is no mail sender, feedback upload, QQ launch, new IPC or background process. The QR derivative preserves source pixels and a quiet zone; the user's original card stays outside the repository. Library and category metadata are not modified.

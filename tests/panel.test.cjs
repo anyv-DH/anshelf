@@ -71,26 +71,28 @@ test('an unanswered document inspection becomes a readable failure and permits r
   assert.match(save[1], /AnShelfCurrentDocumentForLibrary\",\"42\"/);
 });
 
-test('compact CEP markup contains two vertical actions within a 48x88 default geometry', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../plugin/index.html'), 'utf8');
+test('the stable CEP receiver is the only dockable panel and hosts both actions above audio search', () => {
   const manifest = fs.readFileSync(path.join(__dirname, '../plugin/CSXS/manifest.xml'), 'utf8');
-  assert.equal((html.split('<main>')[1].split('</main>')[0].match(/<button\b/g) || []).length, 2);
-  const settingsHtml = fs.readFileSync(path.join(__dirname, '../plugin/import-settings.html'), 'utf8');
-  assert.doesNotMatch(html, /id="add-confirm"/);
-  assert.match(settingsHtml, /id="add-confirm"[^>]*hidden/);
-  assert.match(manifest, /<Type>Modeless<\/Type>/);
+  const receiver = manifest.match(/<Extension Id="com\.anshelf\.receiver\.panel">([\s\S]*?)<\/Extension>/)[1];
+  assert.equal((manifest.match(/<Type>Panel<\/Type>/g) || []).length, 1);
+  assert.doesNotMatch(manifest, /com\.anshelf\.receiver\.audio-search/);
+  assert.match(receiver, /<Type>Panel<\/Type><Menu>安安素材管理器<\/Menu>/);
+  const entry = receiver.match(/<MainPath>\.\/([^<]+)<\/MainPath>/)[1];
+  const html = fs.readFileSync(path.join(__dirname, '../plugin', entry), 'utf8');
+  const top = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)[1];
+  assert.match(top, /id="add-current"/);
+  assert.match(top, /id="insert"/);
+  assert.match(html, /<\/header>[\s\S]*id="audio-query"/);
+  assert.match(html, /<script src="panel\.js"><\/script>[\s\S]*<script src="audio-search\.js">/);
+  assert.doesNotMatch(html, /id="(?:audio-mode|audio-compact-summary|add-confirm)"|收小/);
   assert.match(manifest, /<MainPath>\.\/import-settings\.html<\/MainPath>/);
-  assert.match(html, /id="add-current"/);
-  assert.doesNotMatch(html, /<select\b|<option\b/);
+  assert.match(manifest, /<Type>Modeless<\/Type>/);
+  const settingsHtml = fs.readFileSync(path.join(__dirname, '../plugin/import-settings.html'), 'utf8');
+  assert.match(settingsHtml, /id="add-confirm"[^>]*hidden/);
   assert.match(settingsHtml, /id="category-options"[^>]*role="listbox"/);
   assert.match(settingsHtml, /id="resolution-options"[^>]*role="listbox"/);
-  assert.doesNotMatch(html, /id="(?:state|name|path|asset|dot|detail)"/);
-  assert.match(html, /<title>安安素材管理器<\/title>/);
-  assert.match(manifest, /<Menu>安安素材管理器<\/Menu>/);
-  assert.match(manifest, /<Size><Height>88<\/Height><Width>48<\/Width><\/Size>/);
-  assert.match(manifest, /<MinSize><Height>80<\/Height><Width>40<\/Width><\/MinSize>/);
-  assert.match(manifest, /<Icon Type="Normal">\.\/icon\.png<\/Icon>/);
-  assert.match(manifest, /<Icon Type="DarkNormal">\.\/icon\.png<\/Icon>/);
+  assert.match(receiver, /<Icon Type="Normal">\.\/icon\.png<\/Icon>/);
+  assert.match(receiver, /<Icon Type="DarkNormal">\.\/icon\.png<\/Icon>/);
   const png = fs.readFileSync(path.join(__dirname, '../plugin/icon.png'));
   assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   assert.equal(png.readUInt32BE(16), 64);

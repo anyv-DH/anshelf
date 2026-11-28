@@ -42,6 +42,7 @@ shelf.onWindowActivity=listener=>{
   return()=>ipcRenderer.removeListener('shelf:window-activity',handler);
 };
 for(const method of ['getSkin','selectSkin','updateSkin','resetSkin'])shelf[method]=(...args)=>ipcRenderer.invoke('shelf:'+method,...args);
+shelf.watchedFolders=(action,id)=>ipcRenderer.invoke('shelf:watched-folders',action,id);
 shelf.startDrag=id=>{ipcRenderer.send('shelf:start-drag',id);};
 shelf.beginStageDrag=id=>ipcRenderer.invoke('shelf:begin-stage-drag',id);
 shelf.endStageDrag=token=>ipcRenderer.invoke('shelf:end-stage-drag',token);

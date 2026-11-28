@@ -382,7 +382,10 @@ test('desktop control API accepts only fixed themes and window actions', async t
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const themes = [], actions = [];
   const host = await createHost({ root, render: async () => ({}), setTheme: async theme => { themes.push(theme); return theme; }, windowAction: async action => { actions.push(action); return { maximized: action === 'maximize' }; } });
+  const { Queue } = require('../plugin/queue.cjs');
+  assert.equal(new Queue(root).panelTheme(), 'dark');
   assert.equal(await host.api.setTheme('warm'), 'warm');
+  assert.equal(new Queue(root).panelTheme(), 'warm');
   assert.equal(await host.api.setTheme('dark'), 'dark');
   for (const theme of ['paper', 'slate', 'sage', 'bluewhite']) assert.equal(await host.api.setTheme(theme), theme);
   assert.deepEqual(await host.api.windowAction('maximize'), { maximized: true });
@@ -391,6 +394,16 @@ test('desktop control API accepts only fixed themes and window actions', async t
   for (const invalid of ['light', '', {}, null]) await assert.rejects(host.api.setTheme(invalid), /主题/);
   for (const invalid of ['restore', '', {}, null]) await assert.rejects(host.api.windowAction(invalid), /窗口/);
   assert.deepEqual(themes, ['warm', 'dark', 'paper', 'slate', 'sage', 'bluewhite']);
+  assert.equal(new Queue(root).panelTheme(), 'bluewhite');
+  assert.equal(await host.api.setTheme('bluewhite', 'animate'), 'bluewhite');
+  assert.equal(new Queue(root).panelTheme(), 'animate');
+  assert.equal(themes.at(-1), 'bluewhite');
+  await assert.rejects(host.api.setTheme('bluewhite', 'invalid'), /配色/);
+  assert.equal(new Queue(root).panelTheme(), 'animate');
+  assert.equal(await host.api.setTheme('bluewhite', 'follow'), 'bluewhite');
+  assert.equal(new Queue(root).panelTheme(), 'bluewhite');
+  await fs.writeFile(path.join(root, 'bridge', 'panel-theme.json'), '{"version":1,"theme":"invalid"}');
+  assert.equal(new Queue(root).panelTheme(), 'dark');
   assert.deepEqual(actions, ['maximize', 'minimize', 'close']);
 });
 
@@ -419,7 +432,7 @@ test('desktop IPC rejects non-string method names before property-key coercion',
   }
   let imports = 0;
   const api = { snapshot: async () => 'snapshot-ok', revealInFolder: async id => ({ location: 'original', id }), importPaths: async () => { imports++; return true; } };
-  const electron = { app, BrowserWindow: FakeWindow, dialog: { showErrorBox: (title, error) => { throw new Error(title + error); } }, ipcMain: { on() {}, handle: (channel, callback) => { if (channel === 'shelf:call') handler = callback; else assert.ok(['shelf:update-check', 'shelf:update-open', 'shelf:project-open', 'shelf:getSkin', 'shelf:selectSkin', 'shelf:updateSkin', 'shelf:resetSkin', 'shelf:plugin-status', 'shelf:plugin-install', 'shelf:update-download', 'shelf:update-cancel', 'shelf:update-launch', 'shelf:update-reveal', 'shelf:chooseImportFiles', 'shelf:chooseImportFolder', 'shelf:stage-dropped-files', 'shelf:importSelectedPaths', 'shelf:cancelImportSelection'].includes(channel)); } }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: {}, nativeImage: {}, net: {} };
+  const electron = { app, BrowserWindow: FakeWindow, dialog: { showErrorBox: (title, error) => { throw new Error(title + error); } }, ipcMain: { on() {}, handle: (channel, callback) => { if (channel === 'shelf:call') handler = callback; else assert.ok(['shelf:update-check', 'shelf:update-open', 'shelf:project-open', 'shelf:getSkin', 'shelf:selectSkin', 'shelf:updateSkin', 'shelf:resetSkin', 'shelf:plugin-status', 'shelf:plugin-install', 'shelf:update-download', 'shelf:update-cancel', 'shelf:update-launch', 'shelf:update-reveal', 'shelf:chooseImportFiles', 'shelf:chooseImportFolder', 'shelf:stage-dropped-files', 'shelf:importSelectedPaths', 'shelf:cancelImportSelection', 'shelf:watched-folders'].includes(channel)); } }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: {}, nativeImage: {}, net: {} };
   const context = { require: name => name === 'electron' ? electron : name === './host.cjs' ? { createHost: async () => ({ api, library: {} }) } : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) } : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true } : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name), __dirname: path.join(__dirname, '../desktop'), process: { env: {}, resourcesPath: 'C:\\resources' }, URL, Response };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));

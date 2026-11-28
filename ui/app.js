@@ -18,6 +18,7 @@ import { mountCategorySelects } from './category-select.mjs';
 import { createImportPreferences } from './import-preferences.mjs';
 import { mountFileDrop } from './import-workspace.mjs';
 import { mountUnifiedImport, openSupportAuthor } from './import-dialog-workspace.mjs';
+import { mountWatchedFolders } from './watched-folders.mjs';
 import { openAuthorFeedback, copyAuthorEmail } from './author-feedback.mjs';
 import { THEMES, createAppearancePreferences, mountAppearance } from './appearance.mjs';
 import { mountTopNavigation } from './top-navigation.mjs';
@@ -88,6 +89,7 @@ window.addEventListener('beforeunload', () => {
 const pluginControls = mountPluginControls({ document, api: window.shelf, confirm: options => confirmation.ask(options) });
 const downloadControls = mountUpdateDownloadControls({ document, api: window.shelf, confirm: options => confirmation.ask(options), getUpdate: () => updateResult });
 const unifiedImport = mountUnifiedImport({ document, api: window.shelf, state, closeDialog, openLegacy: openImportDialog, icon, escapeHtml: e, categorySelects, preferences: importPreferences, importCategoryOptions, defaultImportCategory, run, refresh, busy, toast, onError: errorToast });
+const watchedFolders = mountWatchedFolders({ document, api: window.shelf, closeDialog, icon, escapeHtml: e });
 const fileDrop = mountFileDrop({ root: document, api: window.shelf, canAccept: () => !state.busy && !onboardingControls.isOpen() && !confirmation.isOpen(), onFiles: selection => unifiedImport.acceptSelection(selection), onError: errorToast, onHover: value => document.body.classList.toggle('is-file-dragging', value) });
 const sceneGroups = mountSceneGroups({ document, getSnapshot: () => state.snapshot, getSelected: () => state.selected, run, refresh, closeDialog, toast, confirmation, onError: errorToast, onCreated: () => { state.selected.clear(); renderAll(); } });
 const unsubscribeConfirm = window.shelf?.onConfirmRequest?.(async request => {
@@ -407,7 +409,7 @@ async function checkForUpdates(manual = false) {
 function openUpdateDialog(manual = true) {
   if (manual) startupUpdatePrompt.cancel();
   closeDialog();
-  $('#dialog-content').innerHTML = `<div id="update-panel"><div class="dialog-heading"><div><div class="eyebrow">安安素材管理器</div><h2 id="dialog-title">版本更新</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭">${icon('close', 18)}</button></div><div class="update-meta"><div class="update-version" id="update-current-version"></div><span>作者：安屿动画</span></div><div id="update-status" class="update-status" role="status" aria-live="polite"></div><div data-update-download-controls></div><details class="update-guide"><summary>其他更新方式与说明</summary><ol><li><b>安装版：</b>退出管理器，运行新版安装包，选择原来的安装位置；不用卸载旧版。</li><li><b>免安装版：</b>下载新版后直接打开；以后使用新版入口即可。</li><li>使用同一个 Windows 账号时，原有素材库和分类会保留。请不要删除素材库目录。</li><li>AN 插件可在下方直接安装或单独更新，完成后关闭并重新打开 AN 面板。</li></ol></details><section data-plugin-panel aria-label="AN 插件安装与更新"></section><label class="update-preference"><input id="update-auto-check" type="checkbox"${checkUpdatesOnStart ? ' checked' : ''}><span>启动时检查新版<small>仅启动时检查一次，可随时关闭。</small></span></label><div class="update-reminder"><div class="update-reminder-controls"><label for="update-reminder-days">暂不提醒 <input id="update-reminder-days" type="number" min="1" max="365" step="1" value="${updatePromptPreferences.get().days}" inputmode="numeric"> 天</label><button class="button secondary" data-action="snooze-update">暂不提醒并关闭</button></div><p id="update-reminder-status" class="field-hint"></p></div><div class="update-actions"><button class="button secondary" data-action="retry-update-check">重新检查</button><button class="button secondary" data-action="open-update-page">${icon('arrow', 15)}官方下载页</button></div><p class="update-footnote">仅在您确认后下载和启动更新；检查更新只读取官方版本信息，不上传素材。</p><div class="update-support"><button type="button" class="update-project-link" data-action="open-project-page" title="打开安安素材管理器的 GitHub 项目">https://github.com/anyv-DH/anshelf</button><p>如果安安素材管理器帮到了您，欢迎到 GitHub 点一颗 Star ⭐。愿您的灵感不断，视频条条爆火！谢谢您的支持。</p></div></div>`;
+  $('#dialog-content').innerHTML = `<div id="update-panel"><div class="dialog-heading"><div><div class="eyebrow">安安素材管理器</div><h2 id="dialog-title">版本更新</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭">${icon('close', 18)}</button></div><div class="update-meta"><div class="update-version" id="update-current-version"></div><span>作者：安屿动画</span></div><div id="update-status" class="update-status" role="status" aria-live="polite"></div><div data-update-download-controls></div><details class="update-guide"><summary>其他更新方式与说明</summary><ol><li><b>安装版：</b>退出管理器，运行新版安装包，选择原来的安装位置；不用卸载旧版。</li><li><b>免安装版：</b>下载新版后直接打开；以后使用新版入口即可。</li><li>使用同一个 Windows 账号时，原有素材库和分类会保留。请不要删除素材库目录。</li><li>AN 插件可在下方直接安装或单独更新，完成后请先保存作品，再退出并重新启动 AN。</li></ol></details><section data-plugin-panel aria-label="AN 插件安装与更新"></section><label class="update-preference"><input id="update-auto-check" type="checkbox"${checkUpdatesOnStart ? ' checked' : ''}><span>启动时检查新版<small>仅启动时检查一次，可随时关闭。</small></span></label><div class="update-reminder"><div class="update-reminder-controls"><label for="update-reminder-days">暂不提醒 <input id="update-reminder-days" type="number" min="1" max="365" step="1" value="${updatePromptPreferences.get().days}" inputmode="numeric"> 天</label><button class="button secondary" data-action="snooze-update">暂不提醒并关闭</button></div><p id="update-reminder-status" class="field-hint"></p></div><div class="update-actions"><button class="button secondary" data-action="retry-update-check">重新检查</button><button class="button secondary" data-action="open-update-page">${icon('arrow', 15)}官方下载页</button></div><p class="update-footnote">仅在您确认后下载和启动更新；检查更新只读取官方版本信息，不上传素材。</p><div class="update-support"><button type="button" class="update-project-link" data-action="open-project-page" title="打开安安素材管理器的 GitHub 项目">https://github.com/anyv-DH/anshelf</button><p>如果安安素材管理器帮到了您，欢迎到 GitHub 点一颗 Star ⭐。愿您的灵感不断，视频条条爆火！谢谢您的支持。</p></div></div>`;
   $('#dialog').showModal();
   renderUpdateDialog();
   if (manual) checkForUpdates(true);
@@ -727,16 +729,17 @@ function chooseDuplicateCategory(asset) {
     dialog.showModal(); dialog.querySelector('[data-copy-cancel]').focus();
   });
 }
-function applyAppearance({ layout, theme, previewBackground = 'checker' }) {
+function applyAppearance({ layout, theme, previewBackground = 'checker', anPanelPalette = 'follow' }, publishTheme = false) {
   topNavigation.close(layout);
-  const changedTheme = document.documentElement.dataset.theme !== theme;
+  const changedTheme = document.documentElement.dataset.theme !== theme || document.documentElement.dataset.anPanelPalette !== anPanelPalette;
+  document.documentElement.dataset.anPanelPalette = anPanelPalette;
   document.documentElement.dataset.layout = layout;
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.previewBackground = previewBackground;
   document.querySelector('meta[name="color-scheme"]').content = THEMES.find(item => item.id === theme).scheme;
   document.querySelectorAll('[data-action="theme"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.theme === theme)));
   updateGridDensity();
-  if (changedTheme) call('setTheme', theme).catch(errorToast);
+  if (changedTheme || publishTheme) call('setTheme', theme, anPanelPalette).catch(errorToast);
 }
 function setTheme(theme) { applyAppearance(appearancePreferences.setTheme(theme)); }
 function updateGridDensity() {
@@ -794,6 +797,7 @@ async function action(event) {
   const target = event.target.closest('[data-action]');
   if (!target || state.busy) return;
   const actionName = target.dataset.action, id = target.dataset.id;
+  if (watchedFolders.handle(actionName, target)) return;
   if (unifiedImport.handle(actionName, target)) return;
   if (sceneGroups.handle(actionName, target)) return;
   if (actionName === 'onboarding') return onboardingControls.open(target);
@@ -1032,7 +1036,7 @@ const unsubscribeDragError = window.shelf?.onDragError?.(message => toast(typeof
 const unsubscribeImportNotice = window.shelf?.onImportNotice?.(message => { state.importNotice = String(message); if (!state.busy) { toast(state.importNotice, null, 7000); state.importNotice = null; } refresh(); });
 window.addEventListener('beforeunload', () => { refreshStopped = true; clearTimeout(refreshTimer); clearTimeout(updateTimer); gridObserver.disconnect(); unifiedImport.dispose(); fileDrop.dispose(); disposePreview(); audio.dispose(); stageDrag.dispose(); skinControls.dispose(); appearanceControls.dispose(); topNavigation.dispose(); confirmation.dispose(); pluginControls.dispose(); downloadControls.dispose(); unsubscribeConfirm?.(); unsubscribeDragError?.(); unsubscribeImportNotice?.(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !refreshStopped) { clearTimeout(refreshTimer); pollRefresh(); } });
-applyAppearance(appearancePreferences.get());
+applyAppearance(appearancePreferences.get(), true);
 setDensity(savedDensity);
 syncBrowseMenu();
 $('#browse-size-input').addEventListener('input', event => event.target.setCustomValidity(''));

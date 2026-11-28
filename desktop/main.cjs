@@ -7,6 +7,7 @@ const {randomUUID}=require('node:crypto');
 const {pathToFileURL}=require('node:url');
 const {createHost}=require('./host.cjs');
 const {createImportSelections,registerImportSelectionIpc}=require('./import-selection.cjs');
+const {createWatchedFolders}=require('./watched-folders.cjs');
 const {THEME_BACKGROUNDS}=require('./themes.cjs');
 const {createRenderer}=require('./previews.cjs');
 const {createMediaResponse}=require('./media.cjs');
@@ -23,7 +24,7 @@ const {createUpdateDownloader}=require('./update-download.cjs');
 const {createUpdateService}=require('./update-service.cjs');
 const {resolveManagedPath}=require('../core/bridge.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'anshelf',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
-let win,host,documentImports,updates,skin,confirmations,updateService,importSelections,disposeImportSelections;
+let win,host,documentImports,updates,skin,confirmations,updateService,importSelections,disposeImportSelections,watchedFolders;
 async function openAnimateFile(file){
   const executable=process.env.ANSHELF_ANIMATE_EXE;
   if(executable){
@@ -101,6 +102,26 @@ app.whenReady().then(async()=>{
     windowAction:async(action)=>windowMode.action(action),
     openPluginFolder:async()=>{const error=await shell.openPath(app.isPackaged?path.join(process.resourcesPath,'AnimatePlugin'):path.join(app.getAppPath(),'plugin'));if(error)throw new Error('无法打开 AN 面板文件夹：'+error);return true;}});
   importSelections=createImportSelections({excludedRoot:root,pickFiles:pickImportFiles,pickFolder:pickImportFolder,importPaths:(paths,options)=>host.api.importPaths(paths,options)});
+  const watchedReady=createWatchedFolders({root,importPaths:(paths,options)=>host.api.importPaths(paths,options),onAdded:count=>{
+    if(!win.isDestroyed())win.webContents.send('shelf:import-notice',`监控文件夹已自动导入 ${count} 份素材`);
+  }}).then(service=>{watchedFolders=service;return {service};},error=>({error}));
+  ipcMain.handle('shelf:watched-folders',async(event,action,id)=>{
+    if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('操作不允许');
+    const {service,error}=await watchedReady;
+    if(error)throw new Error('无法读取监控文件夹配置：'+error.message);
+    switch(action){
+      case 'list': return service.list();
+      case 'add': {
+        const picked=await dialog.showOpenDialog(win,{title:'选取长期监控的素材下载文件夹',properties:['openDirectory','createDirectory']});
+        return picked.canceled?service.list():service.add(picked.filePaths[0]);
+      }
+      case 'pause': return service.setEnabled(id,false);
+      case 'resume': return service.setEnabled(id,true);
+      case 'remove': return service.remove(id);
+      case 'retry': return service.retry(id);
+      default: throw new Error('操作不允许');
+    }
+  });
   disposeImportSelections=registerImportSelectionIpc({ipcMain,webContents:win.webContents,selections:importSelections});
   protocol.handle('anshelf',request=>{try{const url=new URL(request.url);if(url.hostname==='skin')return skin.respond(request);if(url.hostname==='media')return createMediaResponse(request,host.library);const id=decodeURIComponent(url.pathname.slice(1));if(!/^[\w-]{1,128}$/.test(id))return new Response('',{status:404});let preview;if(url.hostname==='poster'){const asset=host.library.getAsset(id);if(!asset?.previewPosterPath)return new Response('',{status:404});preview=resolveManagedPath(host.library.root,asset.previewPosterPath,'previews');if(path.extname(preview).toLowerCase()!=='.png')return new Response('',{status:404});}else if(url.hostname==='preview')preview=host.library.previewPath(id);else return new Response('',{status:404});if(!preview)return new Response('',{status:404});return net.fetch(pathToFileURL(preview).toString());}catch{return new Response('',{status:404});}});
   ipcMain.handle('shelf:call',async(event,method,args)=>{if(event.sender!==win.webContents||typeof method!=='string'||!Array.isArray(args)||['importPaths','prepareDrag','sendStageDrop'].includes(method)||!Object.hasOwn(host.api,method))throw new Error('操作不允许');return host.api[method](...args);});
@@ -116,5 +137,5 @@ app.whenReady().then(async()=>{
     if(!win.isDestroyed())win.webContents.send('shelf:import-notice',result.ok?`AN 当前文档已${result.updated?'更新':'加入'}素材库：${result.name}`:`AN 文档加入失败：${result.error||'请重试'}`);
   }});
 }).catch(error=>{dialog.showErrorBox('安安素材管理器启动失败',error.message);app.quit();});
-app.on('before-quit',()=>{importSelections?.close();disposeImportSelections?.();host?.close?.();documentImports?.close();updates?.close();confirmations?.close();updateService?.close();});
+app.on('before-quit',()=>{watchedFolders?.close();importSelections?.close();disposeImportSelections?.();host?.close?.();documentImports?.close();updates?.close();confirmations?.close();updateService?.close();});
 app.on('window-all-closed',()=>app.quit());

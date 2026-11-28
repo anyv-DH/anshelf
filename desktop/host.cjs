@@ -97,7 +97,7 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
       const known=knownAssets.find(a=>samePath(path.resolve(library.root,a.managedPath),file));
       if(known)await validatedAsset(known.id);
     }
-    const result=await library.importPaths(paths,{mode:options.mode===undefined?'ordinary':options.mode,preferExistingPreview:options.preferExistingPreview!==false,previewResolution:options.previewResolution,categoryId:options.categoryId,groupByFolder:options.groupByFolder});
+    const result=await library.importPaths(paths,{mode:options.mode===undefined?'ordinary':options.mode,preferExistingPreview:options.preferExistingPreview!==false,previewResolution:options.previewResolution,categoryId:options.categoryId,groupByFolder:options.groupByFolder,onlyNew:options.onlyNew===true});
     for(const a of result.assets||[])if(a.previewStatus==='ready'&&a.previewOrigin==='sidecar'){
       let valid=false;
       const posterRelative=`previews/${a.hash}-poster-${a.previewRevision}.png`;
@@ -240,7 +240,12 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
       const {file}=await validatedAsset(id,animateFilename(a));
       return openInAnimate(file);
     },
-    setTheme:async(theme)=>{if(!isTheme(theme))throw new Error('主题无效');return setTheme(theme);},
+    setTheme:async(theme,anPanelPalette='follow')=>{
+      if(!isTheme(theme))throw new Error('主题无效');
+      if(anPanelPalette!=='follow'&&anPanelPalette!=='animate')throw new Error('AN 插件配色无效');
+      bridge.setPanelTheme(anPanelPalette==='animate'?'animate':theme);
+      return setTheme(theme);
+    },
     windowAction:async(action)=>{if(!['minimize','maximize','close'].includes(action))throw new Error('窗口操作无效');return windowAction(action);},
     status:async()=>bridge.status(),
     demo:async()=>importPaths([demoPath],{preferExistingPreview:true}),compact,openPluginFolder

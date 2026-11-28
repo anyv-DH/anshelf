@@ -97,7 +97,7 @@ test('redirects use only approved HTTPS hosts without credentials and never forw
   await downloader.start({ mode: 'installed' });
   assert.equal(requests.length, 2);
   assert.equal(new URL(requests[1].url).hostname, 'release-assets.githubusercontent.com');
-  assert.deepEqual(Object.keys(requests[1]).sort(), ['signal', 'url']);
+  assert.deepEqual(Object.keys(requests[1]).sort(), ['offset', 'signal', 'url']);
   for (const location of ['http://github.com/file', 'https://evil.example/file', 'https://github.com@evil.example/file', 'https://user:secret@objects.githubusercontent.com/file', 'https://objects.githubusercontent.com:444/file']) {
     const { root, downloader: bad } = await fixture(t, { download: async () => ({ statusCode: 302, headers: { location }, body: Readable.from([]) }) });
     await assert.rejects(bad.start({ mode: 'installed' }), /安全|下载地址|重定向/);
@@ -178,11 +178,17 @@ test('a linked download directory is rejected and no file is written outside the
   assert.deepEqual(await fs.readdir(external), []);
 });
 
-test('an interrupted response closes partial output and invalid mode never starts a request', async t => {
-  const { root, downloader } = await fixture(t, { download: async () => ({ statusCode: 200, headers: {}, body: (async function* () { yield bytes.subarray(0, 3); throw new Error('socket reset'); })() }) });
-  await assert.rejects(downloader.start({ mode: 'installed' }), /下载|连接/);
+test('repeated interruptions stop after two reconnects, discard partial bytes, and never request an invalid mode', async t => {
+  const offsets = [];
+  const { root, downloader } = await fixture(t, { download: async ({ offset }) => {
+    offsets.push(offset);
+    if (offset) throw new Error('socket reset');
+    return { statusCode: 200, headers: {}, body: (async function* () { yield bytes.subarray(0, 3); throw new Error('socket reset'); })() };
+  } });
+  await assert.rejects(downloader.start({ mode: 'installed' }), /未能完成续传/);
   assert.deepEqual(await filenames(root), []);
   await assert.rejects(downloader.start({ mode: 'https://example.com/evil.exe' }), /模式/);
+  assert.deepEqual(offsets, [0, 3, 3]);
 });
 
 test('cancellation while the verified file is being committed removes the final executable too', async t => {
@@ -192,4 +198,58 @@ test('cancellation while the verified file is being committed removes the final 
   try { await assert.rejects(downloader.start({ mode: 'installed' }), /取消/); }
   finally { fs.rename = original; }
   assert.deepEqual(await filenames(root), []);
+});
+
+function tailResponse(offset, payload = bytes) {
+  return { ...response(payload.subarray(offset), {
+    'content-length': String(payload.length - offset),
+    'content-range': `bytes ${offset}-${payload.length - 1}/${payload.length}`,
+  }), statusCode: 206 };
+}
+
+test('when a download stops sending bytes halfway, reconnect at the last saved offset and verify the whole installer', async t => {
+  const offsets = [], progress = [], halfway = Math.floor(bytes.length / 2);
+  const { root, downloader } = await fixture(t, { timeoutMs: 400, idleTimeoutMs: 35, download: async ({ offset, signal }) => {
+    offsets.push(offset);
+    if (offsets.length > 1) return tailResponse(halfway);
+    return { statusCode: 200, headers: {}, body: (async function* () {
+      yield bytes.subarray(0, halfway);
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    })() };
+  } });
+  const keepAlive = setTimeout(() => {}, 1000);
+  try {
+    const result = await downloader.start({ mode: 'installed', onProgress: value => progress.push(value) });
+    assert.deepEqual(offsets, [0, halfway]);
+    assert.ok(progress.some(value => value.reconnecting && value.received === halfway));
+    assert.deepEqual(await fs.readFile(result.file), bytes);
+    assert.deepEqual(await filenames(root), [result.file]);
+  } finally { clearTimeout(keepAlive); }
+});
+
+test('if a reconnect ignores Range, restart safely instead of appending a second full download', async t => {
+  const offsets = [];
+  const { downloader } = await fixture(t, { download: async ({ offset }) => {
+    offsets.push(offset);
+    if (offsets.length > 1) return response();
+    return { statusCode: 200, headers: {}, body: (async function* () { yield bytes.subarray(0, 7); throw new Error('connection reset'); })() };
+  } });
+  const result = await downloader.start({ mode: 'installed' });
+  assert.deepEqual(offsets, [0, 7]);
+  assert.deepEqual(await fs.readFile(result.file), bytes);
+});
+
+test('resuming refuses an incorrect range or a corrupt tail, without leaving an executable', async t => {
+  for (const wrongRange of [true, false]) {
+    let requests = 0;
+    const { root, downloader } = await fixture(t, { download: async () => {
+      if (++requests === 1) return { statusCode: 200, headers: {}, body: Readable.from([bytes.subarray(0, 5)]) };
+      if (wrongRange) return tailResponse(4);
+      const wrongBytes = Buffer.from(bytes); wrongBytes[5] ^= 1;
+      return tailResponse(5, wrongBytes);
+    } });
+    await assert.rejects(downloader.start({ mode: 'installed' }), /续传范围|SHA256/);
+    assert.equal(requests, 2);
+    assert.deepEqual(await filenames(root), []);
+  }
 });

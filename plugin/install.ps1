@@ -96,7 +96,7 @@ Assert-NoReparsePoint $extensionBase
 Assert-SafeTree $target
 if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath $target -PathType Container)) { throw 'Existing CEP installation is not a directory.' }
 
-$files = @('index.html','import-settings.html','style.css','icon.png','panel.js','queue.cjs','insert-whole.jsfl','README.md','CSXS/manifest.xml')
+$files = @('index.html','import-settings.html','audio-search.html','audio-search.js','style.css','icon.png','panel.js','queue.cjs','insert-whole.jsfl','README.md','CSXS/manifest.xml')
 foreach ($file in $files) {
     Assert-RegularFile (Join-Path $sourceRoot $file)
 }
@@ -114,7 +114,8 @@ if ($signed) {
 } elseif (-not $EnableDebug) {
     throw 'Unsigned CEP packages require explicit -EnableDebug for local development.'
 }
-$panelName = (Read-PackageXml (Join-Path $sourceRoot 'CSXS\manifest.xml')).ExtensionManifest.DispatchInfoList.Extension.DispatchInfo.UI.Menu
+$manifest = Read-PackageXml (Join-Path $sourceRoot 'CSXS\manifest.xml')
+$panelName = $manifest.SelectSingleNode('/ExtensionManifest/DispatchInfoList/Extension[@Id="com.anshelf.receiver.panel"]/DispatchInfo/UI/Menu').InnerText
 
 $suffix = [Guid]::NewGuid().ToString('N')
 # Keep snapshots outside extensions so CEP cannot load a second copy of the same manifest.

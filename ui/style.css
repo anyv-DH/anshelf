@@ -499,7 +499,17 @@ dialog { max-width: calc(100vw - 35px); max-height: calc(100vh - 60px); }
 .animation-cover small { font-size: 10px; color: var(--muted); }
 .animated-image { pointer-events: none; }
 .audio-card-preview { background: radial-gradient(ellipse at 50% 25%, var(--accent-soft), transparent 75%), var(--surface-2); }
+.asset-card.audio-card { align-self: start; }
+.audio-card .card-preview { height: 76px; aspect-ratio: auto; }
 .audio-card .preview-trigger { cursor: pointer; }
+.audio-card .audio-art { display: flex; align-items: center; justify-content: center; gap: 9px; padding: 0; }
+.audio-card .audio-disc { width: 29px; height: 29px; flex: 0 0 29px; box-shadow: none; }
+.audio-card .audio-disc svg { width: 16px; height: 16px; }
+.audio-card .audio-wave { height: 23px; gap: 2px; }
+.audio-card .audio-wave i { width: 2px; height: calc(var(--bar-height) * .52); }
+.audio-card .audio-wave i:nth-child(n+14) { display: none; }
+.audio-card .card-actions .card-action { min-height: 34px; font-size: 12px; }
+.audio-card .filename-row h3 { font-size: 13px; }
 .audio-art { display: grid; gap: 17px; place-items: center; padding: 35px 15px 19px; pointer-events: none; }
 .audio-disc { width: 55px; height: 55px; display: grid; place-items: center; border-radius: 50%; color: var(--violet); border: 1px solid var(--line); background: var(--accent-soft); box-shadow: 0 0 0 7px var(--hover); }
 .audio-wave { display: flex; align-items: center; gap: 3px; height: 38px; }
@@ -551,3 +561,8 @@ dialog { max-width: calc(100vw - 35px); max-height: calc(100vh - 60px); }
 @media (max-width: 580px) { .preview-replacement { flex-direction: column; align-items: flex-start; gap: 7px; }.lightbox-actions { flex-wrap: wrap; } }
 @media (max-width: 1080px) { .import-entries .button { padding: 6px 7px; font-size: 9px; }.import-entries { gap: 4px; }.brand { margin-bottom: 16px; }.category-row .nav-item { gap: 3px; }.category-row-actions .icon-button { width: 16px; } }
 @media (max-height: 720px) { .sidebar { padding-top: 14px; }.brand { margin-bottom: 10px; }.workspace-label { margin-bottom: 5px; }.nav-item { padding-top: 5px; padding-bottom: 5px; }.section-label { margin-top: 8px; }.sidebar-bottom { padding-top: 7px; }.bridge-card { padding: 7px; }.local-note { display: none; }.audio-wave { height: 28px; }.audio-art { gap: 11px; }.audio-disc { width: 48px; height: 48px; } }
+
+.watched-folder-list { list-style: none; margin: 16px 0; padding: 0; }
+.watched-folder-list li { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.watched-folder-list p, #watched-folder-status { margin: 6px 0; color: var(--muted); font-size: 12px; }
+.watched-folder-actions { display: flex; flex-wrap: wrap; gap: 12px; }

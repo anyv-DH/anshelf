@@ -42,6 +42,18 @@ async function main() {
     page = browser.contexts()[0].pages()[0];
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForSelector('.import-main');
+    if (await page.locator('#onboarding-dialog').count()) {
+      await page.waitForFunction(() => document.getElementById('onboarding-dialog')?.open || localStorage.getItem('anshelf-onboarding-v1'));
+      const onboarding = page.locator('#onboarding-dialog[open] [data-onboarding-action="skip"]');
+      if (await onboarding.isVisible()) await onboarding.click();
+    }
+    if (await page.locator('#workspace-tools [data-action="watch-folders"]').count()) {
+      await page.locator('#workspace-tools summary').click();
+      await page.locator('#workspace-tools [data-action="watch-folders"]').click();
+      await page.getByText('还没有监控文件夹。', { exact: true }).waitFor();
+      await page.locator('#dialog [data-action="close-dialog"]').click();
+      checks.push('the exact portable opens its monitoring settings against an isolated library');
+    }
     await page.locator('[data-action="demo"]').click();
     const initial = await waitUntil(() => page.evaluate(() => window.shelf.snapshot()), value =>
       value.assets.length === 6 && value.assets.every(asset => ['ready', 'failed'].includes(asset.previewStatus)), 'Initial previews must finish');

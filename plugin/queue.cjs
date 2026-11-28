@@ -2,6 +2,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const crypto = require('crypto');
 const MAX_FLA_BYTES = 512 * 1024 * 1024;
 const DRAG_TTL_MS = 5 * 60 * 1000;
@@ -85,6 +86,118 @@ class Queue {
     try { fs.writeFileSync(temporary, JSON.stringify(value), { flag: 'wx' }); fs.renameSync(temporary, target); }
     finally { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); }
   }
+  panelTheme() {
+    try {
+      const settings = this.read('panel-theme.json');
+      if (settings?.version === 1 && ['dark', 'warm', 'paper', 'slate', 'sage', 'bluewhite', 'animate'].includes(settings.theme)) return settings.theme;
+    } catch { /* An absent or unreadable theme uses the original dark appearance. */ }
+    return 'dark';
+  }
+  createAudioCheck() {
+    const parent = path.join(this.root, 'bridge');
+    noLinks(parent);
+    const directory = fs.mkdtempSync(path.join(parent, 'audio-check-'));
+    const id = path.basename(directory);
+    const audioFile = extension => path.join(directory, 'previous.' + extension);
+    return {
+      id,
+      url(format) {
+        if (format !== 'wav' && format !== 'mp3') throw new Error('无效的音频检查格式');
+        const file = audioFile(format);
+        noLinks(file);
+        if (!fs.statSync(file).isFile()) throw new Error('无法读取 AN 临时音频');
+        return pathToFileURL(file).href;
+      },
+      dispose() {
+        noLinks(directory);
+        for (const extension of ['wav', 'mp3']) {
+          for (const file of [audioFile(extension), path.join(directory, 'anshelf-' + id + '.' + extension)]) {
+            try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+          }
+        }
+        try { fs.rmdirSync(directory); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      },
+    };
+  }
+  readAudioIndex() {
+    const index = path.join(this.root, 'library.json');
+    noLinks(index);
+    if (!fs.existsSync(index)) return { assets: [], categories: [] };
+    const stat = fs.statSync(index);
+    if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('素材库索引过大或不可读');
+    const data = JSON.parse(fs.readFileSync(index, 'utf8'));
+    if (!data || !Array.isArray(data.assets)) throw new Error('素材库索引无效');
+    return {
+      assets: data.assets.filter(item => item && item.kind === 'audio' && typeof item.id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(item.id)
+        && typeof item.managedPath === 'string' && /^assets[\\/](?:[a-f0-9-]{36}[\\/])?[^\\/:\0]+\.(wav|mp3|ogg|flac)$/i.test(item.managedPath)),
+      categories: Array.isArray(data.categories) ? data.categories : [],
+    };
+  }
+  audioCatalog() {
+    const data = this.readAudioIndex();
+    const byId = new Map();
+    for (const category of data.categories) {
+      if (!category || typeof category.id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(category.id) || typeof category.name !== 'string' || byId.has(category.id)) continue;
+      byId.set(category.id, category);
+    }
+    const memberships = new Set();
+    const assets = data.assets.map(asset => {
+      const extension = path.extname(asset.managedPath).toLowerCase();
+      const categoryIds = Array.from(new Set([asset.categoryId].concat(Array.isArray(asset.categoryIds) ? asset.categoryIds : []).filter(id => byId.has(id))));
+      for (const id of categoryIds) memberships.add(id);
+      return { id: asset.id, name: String(asset.name || asset.originalName || '未命名音频'), originalName: String(asset.originalName || ''),
+        tags: Array.isArray(asset.tags) ? asset.tags.filter(tag => typeof tag === 'string') : [], extension, insertable: extension === '.wav' || extension === '.mp3', categoryIds };
+    });
+    const visible = new Set();
+    for (const category of byId.values()) {
+      const trail = [], seen = new Set();
+      let scope, current = category;
+      while (current && !seen.has(current.id)) {
+        trail.push(current.id); seen.add(current.id);
+        if (!scope && current.scope && current.scope !== 'all') scope = current.scope;
+        current = byId.get(current.parentId);
+      }
+      if (current) throw new Error('素材库分类存在循环');
+      if (scope === 'audio' || memberships.has(category.id)) for (const id of trail) visible.add(id);
+    }
+    const categories = Array.from(byId.values()).filter(category => visible.has(category.id)).map(category => ({
+      id: category.id, name: category.name, parentId: visible.has(category.parentId) ? category.parentId : null,
+      systemKey: category.systemKey === 'audio' || category.systemKey === 'bgm' ? category.systemKey : null,
+    }));
+    return { assets, categories };
+  }
+  resolveAudio(id, insertableOnly) {
+    const asset = typeof id === 'string' && this.readAudioIndex().assets.find(item => item.id === id);
+    if (!asset) throw new Error('本地音频已移除，请刷新列表');
+    if (insertableOnly && !/\.(wav|mp3)$/i.test(asset.managedPath)) throw new Error('当前仅支持插入 WAV 和 MP3');
+    return { source: this.audioSource(asset), asset };
+  }
+  audioSource(asset) {
+    const source = this.requireInside(path.join(this.root, asset.managedPath), 'assets');
+    let stat;
+    try { stat = fs.lstatSync(source); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (!stat || !stat.isFile() || !stat.size) throw new Error('库内音频文件缺失或为空，请重新导入');
+    return source;
+  }
+  audioMetadataUrls(ids) {
+    if (!Array.isArray(ids) || ids.length > 40) throw new Error('音频时长读取数量无效');
+    const wanted = new Set(ids), urls = new Map();
+    if (!wanted.size) return urls;
+    for (const asset of this.readAudioIndex().assets) {
+      if (!wanted.delete(asset.id)) continue;
+      try { urls.set(asset.id, pathToFileURL(this.audioSource(asset)).href); } catch { /* A missing file cannot block the page. */ }
+      if (!wanted.size) break;
+    }
+    return urls;
+  }
+  audioMediaUrl(id) {
+    return pathToFileURL(this.resolveAudio(id, false).source).href;
+  }
+  audioInsertRequest(id) {
+    const { source, asset } = this.resolveAudio(id, true);
+    return { sourceURI: localURI(source), name: String(asset.name || asset.originalName || '音频').slice(0, 120) };
+  }
+
   requireInside(value, folder) {
     if (typeof value !== 'string' || value.includes('\0') || value.split(/[\\/]/).includes('..')) throw new Error('无效的素材路径');
     const candidate = path.resolve(value), base = path.resolve(this.root, folder), rel = path.relative(base, candidate);
@@ -132,7 +245,7 @@ class Queue {
     return request;
   }
   heartbeat(busy, documentId = null) {
-    this.atomic('status.json', { version: 1, updatedAt: Date.now(), app: 'Animate', pluginVersion: '0.3.20', busy: Boolean(busy), capabilities: { stageDrop: 1, directSource: 1, imageImport: 1 }, documentId: validDocumentId(documentId) ? documentId : null });
+    this.atomic('status.json', { version: 1, updatedAt: Date.now(), app: 'Animate', pluginVersion: '0.3.27', busy: Boolean(busy), capabilities: { stageDrop: 1, directSource: 1, imageImport: 1 }, documentId: validDocumentId(documentId) ? documentId : null });
   }
   documentImportFile(folder, requestId) {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(requestId || '')) throw new Error('当前文档请求编号无效');

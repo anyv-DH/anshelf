@@ -9,7 +9,7 @@ const { _electron } = require(process.env.ANSHELF_PLAYWRIGHT || 'playwright');
 const { Library } = require('../core/library.cjs');
 
 const root = path.resolve(__dirname, '..');
-const runtime = ['CSXS/manifest.xml', 'META-INF/signatures.xml', 'mimetype', 'panel.js', 'style.css', 'index.html', 'import-settings.html', 'queue.cjs', 'insert-whole.jsfl', 'icon.png', 'README.md'];
+const runtime = ['CSXS/manifest.xml', 'META-INF/signatures.xml', 'mimetype', 'panel.js', 'style.css', 'index.html', 'import-settings.html', 'audio-search.html', 'audio-search.js', 'queue.cjs', 'insert-whole.jsfl', 'icon.png', 'README.md'];
 const executable = process.env.ANSHELF_UI_EXECUTABLE || path.join(root, 'release/win-unpacked/安安素材管理器.exe');
 const packaged = path.dirname(executable);
 const bundled = path.join(packaged, 'resources/AnimatePlugin');
@@ -54,7 +54,18 @@ async function main() {
   const library = await Library.open(data);
   const asset = (await library.importPaths([source], { preferExistingPreview: true })).assets[0];
   assert.equal(asset.previewStatus, 'ready');
-  const originalsBefore = await tree(originals), libraryBefore = await tree(data);
+  const libraryBefore = await tree(data), originalsBefore = await tree(originals);
+  async function assertLibraryUnchanged() {
+    const snapshot = await tree(data);
+    // The active manager publishes its panel theme on startup, independently of plugin installation.
+    if (snapshot['bridge/panel-theme.json']) {
+      const settings = JSON.parse(await fs.readFile(path.join(data, 'bridge/panel-theme.json'), 'utf8'));
+      assert.equal(settings.version, 1);
+      assert.match(settings.theme, /^(dark|warm|paper|slate|sage|bluewhite|animate)$/);
+      delete snapshot['bridge/panel-theme.json'];
+    }
+    assert.deepEqual(snapshot, libraryBefore);
+  }
   const version = (await fs.readFile(path.join(bundled, 'CSXS/manifest.xml'), 'utf8')).match(/ExtensionBundleVersion="([\d.]+)"/)[1];
   const errors = [], nativeDialogs = [], checks = [], contexts = [];
   let app, page;
@@ -135,7 +146,7 @@ async function main() {
     await page.locator('#confirm-dialog[open] [data-confirm="cancel"]').click();
     await page.locator('#confirm-dialog').waitFor({ state: 'hidden' });
     await absent(cepBase);
-    assert.deepEqual(await tree(data), libraryBefore);
+    await assertLibraryUnchanged();
     checks.push('cancelling the themed confirmation creates no CEP directory and changes no library file');
 
     await page.locator('[data-plugin-action="install"]').click();
@@ -146,10 +157,10 @@ async function main() {
     for (const relative of runtime) assert.deepEqual(await fs.readFile(path.join(installed, relative)), await fs.readFile(path.join(bundled, relative)), relative);
     assert.deepEqual(Object.keys(await tree(installed)).sort(), runtime.slice().sort());
     assert.deepEqual(await tree(originals), originalsBefore);
-    assert.deepEqual(await tree(data), libraryBefore);
+    await assertLibraryUnchanged();
     await page.locator('[data-plugin-panel]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(output, '03-installed-current.png'), scale: 'css' });
-    checks.push('explicit confirmation executes the real packaged PowerShell installer; all eleven signed runtime files match release resources byte for byte');
+    checks.push(`explicit confirmation executes the real packaged PowerShell installer; all ${runtime.length} signed runtime files match release resources byte for byte`);
     checks.push('original FLA, preview and isolated library retain identical bytes, timestamps and membership; no Animate document was opened or closed');
 
     await close(); await launch(); await openUpdates();
@@ -162,7 +173,7 @@ async function main() {
     checks.push('a genuine packaged-process restart finds the same installed plugin and disables redundant installation');
     await close();
     assert.deepEqual(await tree(originals), originalsBefore);
-    assert.deepEqual(await tree(data), libraryBefore);
+    await assertLibraryUnchanged();
     assert.deepEqual(errors, []); assert.deepEqual(nativeDialogs, []);
     const report = { passed: true, version, managerVersion: contexts[0].managerVersion, packagedExecutable: executable, contexts, mockedPluginIpc: false, mockedInstaller: false, checks, pageErrors: errors, nativeDialogs };
     await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(report, null, 2));

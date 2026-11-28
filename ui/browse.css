@@ -17,6 +17,7 @@
 .asset-grid[data-browse-mode=fit] { padding-bottom: 0; grid-auto-rows: var(--browse-card-height); align-content: start; }
 .asset-grid[data-browse-mode=fit] .asset-card { display: grid; grid-template-rows: minmax(0, 1fr) 90px; height: var(--browse-card-height); min-height: 0; }
 .asset-grid[data-browse-mode=fit] .card-preview { min-height: 0; height: 100%; aspect-ratio: auto; }
+.asset-grid[data-browse-mode=fit] .audio-card { grid-template-rows: minmax(0, 1fr) 90px; height: min(var(--browse-card-height), 166px); }
 .asset-grid[data-browse-mode=fit] .card-information { min-height: 0; padding: 7px 8px; }
 .asset-grid[data-browse-mode=fit] .filename-row { height: 18px; margin-bottom: 4px; }
 .asset-grid[data-browse-mode=fit] .filename-row h3 { font-size: 11px; line-height: 18px; }

@@ -137,13 +137,13 @@ test('confirmed panel entry queues a clean saved FLA and consumes the real impor
   assert.deepEqual(await fs.readdir(path.join(root, 'bridge/document-import/results')), []);
 });
 
-test('the updated plugin manifest and heartbeat identify the same 0.3.20 runtime', async t => {
+test('the updated plugin manifest and heartbeat identify the same 0.3.27 runtime', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-plugin-version-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const xml = await fs.readFile(path.join(__dirname, '../plugin/CSXS/manifest.xml'), 'utf8');
-  assert.ok(xml.includes('ExtensionBundleVersion="0.3.20"'));
-  assert.equal(xml.split('Version="0.3.20"').length - 1, 3);
+  assert.ok(xml.includes('ExtensionBundleVersion="0.3.27"'));
+  assert.equal(xml.split('Version="0.3.27"').length - 1, 3);
   new receiverModule.Queue(root).heartbeat(false, 42);
   const status = JSON.parse(await fs.readFile(path.join(root, 'bridge/status.json'), 'utf8'));
-  assert.equal(status.pluginVersion, '0.3.20');
+  assert.equal(status.pluginVersion, '0.3.27');
 });

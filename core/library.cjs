@@ -514,7 +514,7 @@ class Library {
     }, false);
   }
 
-  async importPaths(paths, { preferExistingPreview = true, mode = 'ordinary', previewResolution = null, categoryId = undefined, groupByFolder = false } = {}) {
+  async importPaths(paths, { preferExistingPreview = true, mode = 'ordinary', previewResolution = null, categoryId = undefined, groupByFolder = false, onlyNew = false } = {}) {
     if (typeof groupByFolder !== 'boolean' || (groupByFolder && mode !== 'image')) throw new Error('按文件夹分组仅支持图片导入，选项须为布尔值');
     const createdImageFiles = [];
     try {
@@ -555,6 +555,7 @@ class Library {
           await fs.copyFile(source, temporary);
           const hash = await sha256(temporary);
           let asset = importedAsset(state.assets, this.root, source, hash, kind);
+          if (asset && onlyNew) { result.duplicates++; return; }
           const isNew = !asset;
           if (!asset) {
             const originalName = path.basename(source);

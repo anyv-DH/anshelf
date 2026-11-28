@@ -18,15 +18,20 @@ export const PREVIEW_BACKGROUNDS = Object.freeze([
   { id: 'gray', label: '浅灰', description: '柔和中性' },
   { id: 'dark', label: '深灰', description: '查看浅色细节' },
 ].map(background => Object.freeze(background)));
-const KEYS = { layout: 'anshelf-layout', theme: 'anshelf-theme', previewBackground: 'anshelf-preview-background' };
+const AN_PANEL_PALETTES = Object.freeze([
+  { id: 'follow', label: '跟随素材管理器', description: 'AN 插件使用上面的主题' },
+  { id: 'animate', label: 'AN 深灰', description: '贴合 Animate 的深色工作区' },
+]);
+const KEYS = { anPanelPalette: 'anshelf-an-panel-palette', layout: 'anshelf-layout', theme: 'anshelf-theme', previewBackground: 'anshelf-preview-background' };
 const valid = {
+  anPanelPalette: value => AN_PANEL_PALETTES.some(palette => palette.id === value),
   layout: value => LAYOUTS.some(layout => layout.id === value),
   theme: value => THEMES.some(theme => theme.id === value),
   previewBackground: value => PREVIEW_BACKGROUNDS.some(background => background.id === value),
 };
 
 export function createAppearancePreferences({ getStorage = () => globalThis.localStorage } = {}) {
-  const preferences = { layout: 'modern', theme: 'dark', previewBackground: 'checker' };
+  const preferences = { layout: 'modern', theme: 'dark', previewBackground: 'checker', anPanelPalette: 'follow' };
   for (const key of Object.keys(KEYS)) {
     try {
       const value = getStorage()?.getItem(KEYS[key]);
@@ -46,6 +51,7 @@ export function createAppearancePreferences({ getStorage = () => globalThis.loca
     setLayout: value => set('layout', value),
     setTheme: value => set('theme', value),
     setPreviewBackground: value => set('previewBackground', value),
+    setAnPanelPalette: value => set('anPanelPalette', value),
   };
 }
 
@@ -101,6 +107,14 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
     choice.addEventListener('click', () => apply('theme', theme.id));
     return choice;
   });
+  const panelOptions = section('AN 插件配色', '仅应用到 Animate 的素材面板和导入设置。', 'appearance-layouts');
+  const panelButtons = AN_PANEL_PALETTES.map(palette => {
+    const choice = button('appearance-option appearance-layout');
+    choice.dataset.appearanceAnPanelPalette = palette.id;
+    choice.append(optionCopy(palette.label, palette.description), mark()); panelOptions.append(choice);
+    choice.addEventListener('click', () => apply('anPanelPalette', palette.id));
+    return choice;
+  });
   const backgroundOptions = section('素材预览背景', '同时用于素材卡片和放大预览，选择会自动记住。', 'appearance-preview-backgrounds');
   const backgroundButtons = PREVIEW_BACKGROUNDS.map(background => {
     const choice = button('appearance-option appearance-preview-background'); choice.dataset.appearancePreviewBackground = background.id;
@@ -119,13 +133,15 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
     const current = preferences.get();
     for (const choice of layoutButtons) choice.setAttribute('aria-pressed', choice.dataset.appearanceLayout === current.layout);
     for (const choice of themeButtons) choice.setAttribute('aria-pressed', choice.dataset.appearanceTheme === current.theme);
+    for (const choice of panelButtons) choice.setAttribute('aria-pressed', choice.dataset.appearanceAnPanelPalette === current.anPanelPalette);
     for (const choice of backgroundButtons) choice.setAttribute('aria-pressed', choice.dataset.appearancePreviewBackground === current.previewBackground);
     return current;
   }
   function apply(key, value) {
     if (disposed || preferences.get()[key] === value) return;
     const current = key === 'layout' ? preferences.setLayout(value) :
-      key === 'theme' ? preferences.setTheme(value) : preferences.setPreviewBackground(value);
+      key === 'theme' ? preferences.setTheme(value) :
+      key === 'anPanelPalette' ? preferences.setAnPanelPalette(value) : preferences.setPreviewBackground(value);
     updateChoices(); onChange(current);
   }
   function restoreFocus() {

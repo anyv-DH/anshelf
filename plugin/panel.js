@@ -3,6 +3,7 @@
     'use strict';
     var insert = document.getElementById('insert');
     var addCurrent = document.getElementById('add-current');
+    var insertStatus = document.getElementById('insert-status'), addStatus = document.getElementById('add-current-status');
     var addDialog = document.getElementById('add-confirm'), confirmSave = document.getElementById('confirm-save'), confirmCancel = document.getElementById('confirm-cancel');
     var currentFile = document.getElementById('current-file'), categorySearch = document.getElementById('category-search'), importCategory = document.getElementById('import-category');
     var importOrdinary = document.getElementById('import-ordinary'), importEffect = document.getElementById('import-effect');
@@ -12,7 +13,7 @@
     var settingsWindow = !!document.getElementById('settings-window'), dialogFinished = false;
     var settingsExtension = 'com.anshelf.receiver.import-settings', panelExtension = 'com.anshelf.receiver.panel';
     var settingsRequestEvent = settingsExtension + '.request', settingsResponseEvent = settingsExtension + '.response';
-    var current = null, busy = false, dropping = false, connected = false, timer = null, lastCompleted = null, lastResult = null;
+    var current = null, busy = false, audioBusy = false, dropping = false, connected = false, timer = null, lastCompleted = null, lastResult = null;
     var documentId = null, contextKnown = false, probing = false, probeStarted = 0, probeGeneration = 0, unloaded = false;
     var adding = false, addRequest = null, addStarted = 0, addGeneration = 0, addPhase = null;
     var confirmation = null;
@@ -210,6 +211,7 @@
                 return;
             }
             if (request.action !== 'show' || !/^[a-f0-9]{32}$/.test(request.requestId || '') || typeof request.documentId !== 'number' || request.documentId < 0 || Math.floor(request.documentId) !== request.documentId || !request.info || request.info.documentId !== request.documentId || typeof request.info.name !== 'string') return;
+            refreshTheme();
             confirmation = { requestId: request.requestId, documentId: request.documentId };
             populateImportSettings(request.info);
             addDialog.hidden = false;
@@ -220,13 +222,21 @@
         } catch (error) { finishSettings({ action: 'error', error: String(error.message || error) }); }
     }
 
+    function setAction(button, status, label, text, state, description, disabled) {
+        if (!button) return;
+        if (status) {
+            if (status.textContent !== text) status.textContent = text;
+            status.setAttribute('data-state', state);
+            status.title = description;
+        } else button.textContent = text;
+        button.title = description;
+        button.setAttribute('aria-label', (status ? label + '：' : '') + text + '。' + description);
+        button.setAttribute('data-state', state);
+        button.disabled = disabled;
+    }
+
     function setAddButton(text, state, description, disabled) {
-        if (!addCurrent) return;
-        addCurrent.textContent = text;
-        addCurrent.title = description;
-        addCurrent.setAttribute('aria-label', text + '。' + description);
-        addCurrent.setAttribute('data-state', state);
-        addCurrent.disabled = disabled;
+        setAction(addCurrent, addStatus, '保存并加入素材库', text, state, description, disabled);
     }
 
     function finishAdd(result) {
@@ -245,7 +255,7 @@
     }
 
     function addCurrentDocument() {
-        if (!addCurrent || adding || busy || !connected || unloaded) return;
+        if (!addCurrent || isBusy() || dropping || !connected || unloaded) return;
         adding = true;
         addPhase = 'inspect';
         addStarted = new Date().getTime();
@@ -317,11 +327,7 @@
     }
 
     function setButton(text, state, description, disabled) {
-        insert.textContent = text;
-        insert.title = description;
-        insert.setAttribute('aria-label', text + '。' + description);
-        insert.setAttribute('data-state', state);
-        insert.disabled = disabled;
+        setAction(insert, insertStatus, '插入素材', text, state, description, disabled);
     }
 
     function showResult() {
@@ -330,6 +336,13 @@
 
     function assetName(request) {
         return String(request.asset.name || '未命名素材');
+    }
+
+    function refreshTheme() {
+        if (document.documentElement && queue && queue.panelTheme) {
+            var root = document.documentElement, theme = queue.panelTheme();
+            if (root.dataset.panelTheme !== theme) root.dataset.panelTheme = theme;
+        }
     }
 
     try {
@@ -345,6 +358,7 @@
         var appData = nodeRequire('process').env.APPDATA;
         if (!appData) throw new Error('无法定位 Windows AppData');
         queue = new receiver.Queue(path.join(appData, 'AnShelf'));
+        refreshTheme();
     } catch (error) {
         if (settingsWindow) {
             var loading = document.getElementById('settings-loading');
@@ -356,11 +370,24 @@
         return;
     }
 
+    function isBusy() { return busy || adding || audioBusy; }
+
+    function beginAudioInsert() {
+        if (!connected || unloaded || isBusy() || dropping) return null;
+        audioBusy = true;
+        if (!heartbeat()) { audioBusy = false; return null; }
+        insert.disabled = true;
+        return function () {
+            audioBusy = false;
+            if (!unloaded && heartbeat()) poll();
+        };
+    }
+
     function heartbeat() {
         try {
-            queue.heartbeat(busy || adding, documentId);
+            queue.heartbeat(isBusy(), documentId);
             connected = true;
-            if (addCurrent) addCurrent.disabled = busy || adding;
+            if (addCurrent) addCurrent.disabled = isBusy();
             if (busy && current) setButton('正在粘贴…', 'busy', '正在粘贴素材：' + assetName(current), true);
             return true;
         } catch (error) {
@@ -373,11 +400,12 @@
 
     function refreshContext() {
         if (unloaded) return;
+        refreshTheme();
         if (adding) { checkDocumentImport(); if (adding) { heartbeat(); return; } }
         if (probing && new Date().getTime() - probeStarted < 10000) return;
         // An insertion temporarily activates its source document. Preserve the
         // target identity and publish busy until that operation has completed.
-        if (busy) { heartbeat(); return; }
+        if (isBusy()) { heartbeat(); return; }
         probing = true;
         probeStarted = new Date().getTime();
         var generation = ++probeGeneration;
@@ -387,7 +415,7 @@
                 if (generation !== probeGeneration) return;
                 probing = false;
                 if (unloaded) return;
-                if (busy || adding) { heartbeat(); return; }
+                if (isBusy()) { heartbeat(); return; }
                 var id = response === 'null' ? null : Number(response);
                 documentId = typeof response === 'string' && /^(0|[1-9][0-9]*)$/.test(response) && id <= 9007199254740991 ? id : null;
                 contextKnown = true;
@@ -403,7 +431,7 @@
     }
 
     function poll() {
-        if (busy || adding || !connected) return;
+        if (isBusy() || !connected) return;
         try {
             var pending = queue.pending();
             if (!pending) {
@@ -456,7 +484,7 @@
     }
 
     function insertWhole() {
-        if (!current || busy || adding || !connected) return;
+        if (!current || isBusy() || !connected) return;
         var request = current, prepared = null;
         busy = true;
         setButton(request.delivery === 'image-import' ? '正在导入…' : '正在粘贴…', 'busy', '正在插入素材：' + assetName(request), true);
@@ -486,7 +514,7 @@
     function dropTransfer(event) {
         event.preventDefault();
         event.stopPropagation();
-        if (busy || adding || dropping || !connected) return;
+        if (isBusy() || dropping || !connected) return;
         var files = event.dataTransfer && event.dataTransfer.files;
         if (!files || files.length !== 1 || !/^[a-zA-Z0-9-]{1,80}\.anshelf-transfer$/.test(files[0].name) || files[0].size > 4096) {
             dropFailure(new Error('请从安安素材管理器拖素材到此处；直接拖 FLA 文件不会粘贴到舞台'));
@@ -497,7 +525,7 @@
         reader.onerror = function () { dropFailure(new Error('无法读取拖拽素材，请重新从管理器拖出')); };
         reader.onload = function () {
             dropping = false;
-            if (busy || adding || !connected || unloaded) return;
+            if (isBusy() || !connected || unloaded) return;
             try {
                 current = queue.acceptDrop(JSON.parse(reader.result), file.name);
                 if (current.requestId === lastCompleted) throw new Error('此素材已处理，请重新从管理器拖出');
@@ -584,7 +612,7 @@
     if (document.body && document.body.addEventListener) {
         document.body.addEventListener('dragover', function (event) {
             event.preventDefault();
-            if (event.dataTransfer) event.dataTransfer.dropEffect = busy || adding || dropping ? 'none' : 'copy';
+            if (event.dataTransfer) event.dataTransfer.dropEffect = isBusy() || dropping ? 'none' : 'copy';
         });
         document.body.addEventListener('drop', dropTransfer);
     }
@@ -599,6 +627,7 @@
         dispatchSettings(settingsResponseEvent, settingsExtension, { action: 'ready' });
         return;
     }
+    if (insertStatus) window.anshelfReceiver = { beginAudioInsert: beginAudioInsert, isBusy: isBusy };
     if (api.addEventListener) api.addEventListener(settingsResponseEvent, settingsResponse);
     setButton('正在连接…', 'waiting', '正在连接 AN 当前文档。', true);
     heartbeat();

@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const HASH = 'a'.repeat(64);
-const INSTALL_RUNTIME_FILES = ['index.html', 'import-settings.html', 'style.css', 'icon.png', 'panel.js', 'queue.cjs', 'insert-whole.jsfl', 'README.md', 'CSXS/manifest.xml'];
+const INSTALL_RUNTIME_FILES = ['index.html', 'import-settings.html', 'audio-search.html', 'audio-search.js', 'style.css', 'icon.png', 'panel.js', 'queue.cjs', 'insert-whole.jsfl', 'README.md', 'CSXS/manifest.xml'];
 
 function installerFixture(t) {
   const source = fs.mkdtempSync(path.join(os.tmpdir(), 'anshelf-bridge-installer-'));

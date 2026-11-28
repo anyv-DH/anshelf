@@ -7,6 +7,7 @@ const { createHash } = require('node:crypto');
 const { releaseInfo, fetchLatestRelease } = require('./update-check.cjs');
 
 const MAX_BYTES = 512 * 1024 * 1024;
+const MAX_RECONNECTS = 2;
 const REDIRECT_HOSTS = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']);
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
 
@@ -48,10 +49,12 @@ function selectAsset(release, mode) {
   return { version, name, url: url.href, size: asset.size, hash: asset.digest.slice(7).toLowerCase() };
 }
 
-function requestResponse({ url, signal }) {
+function requestResponse({ url, signal, offset }) {
   return new Promise((resolve, reject) => {
     // No Authorization/Cookie headers, inherited credentials, or persistent agent.
-    const request = https.get(url, { signal, agent: false, headers: { 'User-Agent': 'AnAn-AssetManager-Update', 'Accept-Encoding': 'identity' } }, response => {
+    const headers = { 'User-Agent': 'AnAn-AssetManager-Update', 'Accept-Encoding': 'identity' };
+    if (offset > 0) headers.Range = `bytes=${offset}-`;
+    const request = https.get(url, { signal, agent: false, headers }, response => {
       resolve({ statusCode: response.statusCode, headers: response.headers, body: response });
     });
     request.on('error', reject);
@@ -61,11 +64,13 @@ function dispose(body, iterator) {
   try { body?.destroy?.(); } catch { /* Cleanup must preserve the original failure. */ }
   try { Promise.resolve(iterator?.return?.()).catch(() => {}); } catch { /* See above. */ }
 }
-async function responseFor(asset, download, signal) {
+async function responseFor(asset, download, signal, offset) {
   let url = asset.url;
   for (let hops = 0; ; hops++) {
     stopped(signal);
-    const response = await abortable(download({ url, signal }), signal);
+    let response;
+    try { response = await abortable(download({ url, signal, offset }), signal); }
+    catch { throw failure('INTERRUPTED', '更新下载连接中断'); }
     if (REDIRECT_CODES.has(response.statusCode)) {
       dispose(response.body);
       if (hops >= 5) throw failure('REDIRECT', '更新下载重定向次数过多');
@@ -76,20 +81,46 @@ async function responseFor(asset, download, signal) {
       url = safeDownloadUrl(next).href;
       continue;
     }
-    if (response.statusCode !== 200) {
+    const partial = response.statusCode === 206;
+    if (partial && (!offset || response.headers?.['content-range'] !== `bytes ${offset}-${asset.size - 1}/${asset.size}`)) {
+      dispose(response.body);
+      throw failure('RANGE', '更新下载续传范围校验失败，请重新下载');
+    }
+    if (response.statusCode !== 200 && !partial) {
       dispose(response.body);
       throw failure('NETWORK', '更新下载暂不可用，请稍后重试');
     }
     const length = response.headers?.['content-length'];
     const encoding = response.headers?.['content-encoding'];
-    if ((length !== undefined && (typeof length !== 'string' || !/^\d+$/.test(length) || Number(length) !== asset.size))
+    if ((length !== undefined && (typeof length !== 'string' || !/^\d+$/.test(length) || Number(length) !== asset.size - (partial ? offset : 0)))
       || (encoding !== undefined && encoding !== 'identity')) {
       dispose(response.body);
       throw failure('SIZE', '更新下载响应大小或编码不符合校验要求');
     }
     if (!response.body || typeof response.body[Symbol.asyncIterator] !== 'function') throw failure('NETWORK', '更新下载响应无效');
-    return response.body;
+    return { body: response.body, partial };
   }
+}
+
+// Keep cancellation shared across the entire download, but let an idle
+// network request be aborted without losing the verified download session.
+function networkAttempt(parent, idleTimeoutMs) {
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const cancel = () => controller.abort(parent.reason);
+  if (parent.aborted) cancel(); else parent.addEventListener('abort', cancel, { once: true });
+  return {
+    signal,
+    async wait(read) {
+      stopped(signal);
+      const timer = setTimeout(() => controller.abort(failure('IDLE', '更新下载长时间未收到数据')), idleTimeoutMs);
+      timer.unref?.();
+      try { const result = await abortable(read(), signal); stopped(signal); return result; }
+      catch (error) { if (signal.aborted) throw signal.reason; throw error; }
+      finally { clearTimeout(timer); }
+    },
+    close() { parent.removeEventListener('abort', cancel); controller.abort(); },
+  };
 }
 
 async function rejectLinks(filename) {
@@ -110,19 +141,23 @@ async function rejectLinks(filename) {
  * download is a test seam for ONE HTTPS response; this module owns redirects,
  * streaming limits, cancellation, SHA256 and atomic publication of the file.
  */
-function createUpdateDownloader({ directory, fetchRelease = fetchLatestRelease, download = requestResponse, timeoutMs = 15 * 60 * 1000 }) {
+function createUpdateDownloader({ directory, fetchRelease = fetchLatestRelease, download = requestResponse, timeoutMs = 30 * 60 * 1000, idleTimeoutMs = 25 * 1000 }) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory) || directory.includes('\0')) throw failure('PATH', '更新下载文件夹路径无效');
   if (typeof fetchRelease !== 'function' || typeof download !== 'function') throw failure('CONFIG', '更新下载服务未正确配置');
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > 30 * 60 * 1000) throw failure('CONFIG', '更新下载超时设置无效');
+  if (!Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0 || idleTimeoutMs > 60000) throw failure('CONFIG', '更新下载等待设置无效');
   const root = path.resolve(directory);
   let active = null, closed = false;
 
   async function transfer({ mode, onProgress }, controller) {
     const signal = controller.signal;
-    let stagingDirectory, temporary, final, output, body, iterator, completed = false;
+    let stagingDirectory, temporary, final, output, completed = false;
     try {
       stopped(signal);
-      const release = await abortable(fetchRelease({ signal }), signal);
+      const metadata = networkAttempt(signal, idleTimeoutMs);
+      let release;
+      try { release = await metadata.wait(() => fetchRelease({ signal: metadata.signal })); }
+      finally { metadata.close(); }
       const asset = selectAsset(release, mode);
       stopped(signal);
       await rejectLinks(root);
@@ -131,34 +166,60 @@ function createUpdateDownloader({ directory, fetchRelease = fetchLatestRelease, 
       stagingDirectory = await fs.mkdtemp(path.join(root, `v${asset.version}-${mode}-`));
       temporary = path.join(stagingDirectory, asset.name + '.part');
       final = path.join(stagingDirectory, asset.name);
-      body = await responseFor(asset, download, signal);
       output = await fs.open(temporary, 'wx', 0o600);
-      const hash = createHash('sha256');
-      let received = 0, lastProgress = 0;
-      function progress(force = false) {
+      let hash = createHash('sha256'), received = 0, lastProgress = 0;
+      function progress(force = false, reconnecting = false) {
         const now = Date.now();
         if (!force && now - lastProgress < 200) return;
         lastProgress = now;
-        try { onProgress?.({ received, total: asset.size, percent: Math.floor(received / asset.size * 100) }); } catch { /* A closed UI does not affect verification. */ }
+        try { onProgress?.({ received, total: asset.size, percent: Math.floor(received / asset.size * 100), ...(reconnecting ? { reconnecting } : {}) }); } catch { /* A closed UI does not affect verification. */ }
       }
       progress(true);
-      iterator = body[Symbol.asyncIterator]();
-      while (true) {
-        const next = await abortable(iterator.next(), signal);
-        if (next.done) break;
-        stopped(signal);
-        if (!(next.value instanceof Uint8Array)) throw failure('NETWORK', '更新下载响应数据无效');
-        const chunk = Buffer.from(next.value.buffer, next.value.byteOffset, next.value.byteLength);
-        received += chunk.length;
-        if (received > asset.size || received > MAX_BYTES) throw failure('SIZE', '更新下载大小超过官方附件大小');
-        hash.update(chunk);
-        let offset = 0;
-        while (offset < chunk.length) {
-          const result = await output.write(chunk, offset, chunk.length - offset);
-          if (!result.bytesWritten) throw failure('DISK', '更新下载写入失败，请检查磁盘空间');
-          offset += result.bytesWritten;
+      for (let reconnects = 0; ; reconnects++) {
+        const attempt = networkAttempt(signal, idleTimeoutMs);
+        let body, iterator;
+        try {
+          const response = await attempt.wait(() => responseFor(asset, download, attempt.signal, received));
+          body = response.body;
+          if (received && !response.partial) {
+            // Some servers ignore Range. Discard the partial bytes and hash
+            // before consuming the full response, never append it.
+            await output.truncate(0);
+            hash = createHash('sha256');
+            received = 0;
+          }
+          if (reconnects) progress(true);
+          iterator = body[Symbol.asyncIterator]();
+          while (true) {
+            const next = await attempt.wait(async () => {
+              try { return await iterator.next(); }
+              catch { throw failure('INTERRUPTED', '更新下载连接中断'); }
+            });
+            if (next.done) break;
+            if (!(next.value instanceof Uint8Array)) throw failure('NETWORK', '更新下载响应数据无效');
+            const chunk = Buffer.from(next.value.buffer, next.value.byteOffset, next.value.byteLength);
+            if (received + chunk.length > asset.size) throw failure('SIZE', '更新下载大小超过官方附件大小');
+            let offset = 0;
+            while (offset < chunk.length) {
+              const result = await output.write(chunk, offset, chunk.length - offset, received + offset);
+              if (!result.bytesWritten) throw failure('DISK', '更新下载写入失败，请检查磁盘空间');
+              offset += result.bytesWritten;
+            }
+            hash.update(chunk);
+            received += chunk.length;
+            progress();
+          }
+          if (received < asset.size) throw failure('INTERRUPTED', '更新下载连接中断，文件未接收完整');
+          break;
+        } catch (error) {
+          stopped(signal);
+          if (error.code !== 'UPDATE_IDLE' && error.code !== 'UPDATE_INTERRUPTED') throw error;
+          if (reconnects >= MAX_RECONNECTS || received >= asset.size) throw failure('NETWORK', '更新下载中断，未能完成续传。请重试，或用官方下载页手动下载。');
+          progress(true, true);
+        } finally {
+          dispose(body, iterator);
+          attempt.close();
         }
-        progress();
       }
       if (received !== asset.size || hash.digest('hex') !== asset.hash) throw failure('DIGEST', '更新下载大小或 SHA256 校验失败，请重新下载');
       stopped(signal);
@@ -175,7 +236,6 @@ function createUpdateDownloader({ directory, fetchRelease = fetchLatestRelease, 
       if (typeof error.code === 'string' && error.code.startsWith('UPDATE_')) throw error;
       throw failure('NETWORK', '更新下载失败，请检查网络连接和磁盘空间后重试');
     } finally {
-      dispose(body, iterator);
       await output?.close().catch(() => {});
       if (!completed) {
         if (temporary) await fs.unlink(temporary).catch(() => {});

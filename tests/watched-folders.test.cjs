@@ -1,0 +1,67 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createWatchedFolders } = require('../desktop/watched-folders.cjs');
+const { Library } = require('../core/library.cjs');
+
+test('watched folders wait for stable files, remember completed imports, and catch up after a restart', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-watch-'));
+  const root = path.join(base, 'library');
+  const source = path.join(base, 'downloads');
+  const library = await Library.open(root);
+  await fs.mkdir(source);
+  const imports = [];
+  const open = () => createWatchedFolders({ root, intervalMs: 0, importPaths: async (paths, options) => {
+    imports.push([path.basename(paths[0]), options.mode]);
+    return library.importPaths(paths, options);
+  }});
+  let manager = await open();
+  t.after(async () => { await manager.close(); await fs.rm(base, { recursive: true, force: true }); });
+  const audio = path.join(source, '对白.mp3');
+  await fs.writeFile(audio, 'first');
+  await fs.writeFile(path.join(source, 'unfinished.mp3.crdownload'), 'temporary');
+  await manager.add(source);
+  await assert.rejects(manager.add(base), /素材库/);
+  await assert.rejects(manager.add(source), /监控/);
+  await manager.scan();
+  await fs.appendFile(audio, ' second');
+  await manager.scan();
+  assert.deepEqual(imports, []);
+  await manager.scan();
+  assert.deepEqual(imports, [['对白.mp3', 'audio']]);
+  assert.equal(await fs.readFile(audio, 'utf8'), 'first second');
+  const [{ id }] = manager.list();
+  await manager.setEnabled(id, false);
+  await fs.writeFile(path.join(source, 'later.wav'), 'new');
+  await manager.scan();
+  await manager.scan();
+  assert.equal(imports.length, 1);
+  await manager.close();
+  manager = await open();
+  assert.equal(manager.list()[0].enabled, false);
+  await manager.setEnabled(id, true);
+  await manager.scan();
+  await manager.scan();
+  assert.deepEqual(imports, [['对白.mp3', 'audio'], ['later.wav', 'audio']]);
+  await manager.remove(id);
+  assert.deepEqual(manager.list(), []);
+  assert.equal(await fs.readFile(audio, 'utf8'), 'first second');
+});
+
+test('automatic duplicates leave an existing effect and its settings untouched', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-watch-dupe-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const library = await Library.open(path.join(base, 'library'));
+  const source = path.join(base, 'same.fla');
+  await fs.writeFile(source, 'same bytes');
+  const first = await library.importPaths([source], { mode: 'effect', previewResolution: 1024 });
+  const result = await library.importPaths([source], { mode: 'ordinary', onlyNew: true });
+  assert.equal(result.duplicates, 1);
+  assert.deepEqual(result.assets, []);
+  const state = JSON.parse(await fs.readFile(path.join(base, 'library', 'library.json'), 'utf8'));
+  assert.equal(state.assets[0].id, first.assets[0].id);
+  assert.equal(state.assets[0].assetType, 'effect');
+  assert.equal(state.assets[0].previewResolution, 1024);
+});

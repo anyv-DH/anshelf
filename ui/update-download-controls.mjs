@@ -12,7 +12,7 @@ export function mountUpdateDownloadControls({ document, api, confirm, getUpdate 
       if (panel.hidden) continue;
       if (!panel.children.length) panel.innerHTML = '<div class="update-download-heading"><strong>软件更新</strong><span>您确认后才开始</span></div><p data-update-download-status role="status" aria-live="polite"></p><progress data-update-download-progress max="100" hidden aria-label="新版下载进度"></progress><p data-update-download-note></p><div class="update-download-actions"><button type="button" class="button primary" data-update-action="update">一键更新</button><button type="button" class="button secondary" data-update-action="download">仅下载</button><button type="button" class="button secondary" data-update-action="cancel" hidden>取消下载</button><button type="button" class="button primary" data-update-action="launch" hidden>退出并更新</button><button type="button" class="text-button" data-update-action="reveal" hidden>打开下载位置</button></div>';
       const get = selector => panel.querySelector(selector), downloading = phase === 'downloading', available = update.status === 'available';
-      const status = downloading ? `正在下载${progress?.percent != null ? ` ${progress.percent}%` : '…'}${progress ? ` · ${mb(progress.received)}${progress.total ? ` / ${mb(progress.total)}` : ''}` : ''}`
+      const status = downloading ? `${progress?.reconnecting ? '正在重新连接' : '正在下载'}${progress?.percent != null ? ` ${progress.percent}%` : '…'}${progress ? ` · ${mb(progress.received)}${progress.total ? ` / ${mb(progress.total)}` : ''}` : ''}`
         : phase === 'ready' ? error || `已下载 v${ready.version}，文件校验通过。`
         : phase === 'launching' ? '正在打开新版，管理器将正常退出…'
         : phase === 'cancelling' ? '正在取消下载…'
@@ -25,6 +25,7 @@ export function mountUpdateDownloadControls({ document, api, confirm, getUpdate 
       get('[data-update-download-note]').textContent = ready?.mode === 'portable'
         ? '免安装版固定保存在本机更新目录，可直接打开；旧桌面入口不会被覆盖或自动更改。您可打开下载位置，为新版手动创建桌面快捷方式。'
         : phase === 'ready' ? '点击“退出并更新”后打开安装向导，请您选择原安装位置。原素材库与分类继续保留。'
+        : phase === 'error' ? '可以重试，或点下方「官方下载页」用浏览器下载安装包。'
         : '一键更新：您确认后下载并校验，随后正常退出管理器并启动新版安装向导或程序。仅下载：完成后由您决定何时打开。';
       for (const action of ['update', 'download']) {
         const button = get(`[data-update-action="${action}"]`);
@@ -93,7 +94,7 @@ export function mountUpdateDownloadControls({ document, api, confirm, getUpdate 
     if (disposed || phase !== 'downloading') return;
     const received = Math.max(0, Number(value?.received) || 0), total = Math.max(0, Number(value?.total) || 0);
     const percent = Number(value?.percent);
-    progress = { received, total, percent: Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.floor(percent))) : total ? Math.min(100, Math.floor(received * 100 / total)) : null };
+    progress = { received, total, reconnecting: value?.reconnecting === true, percent: Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.floor(percent))) : total ? Math.min(100, Math.floor(received * 100 / total)) : null };
     render();
   });
   return { refresh: render, dispose() { disposed = true; ++sequence; stopProgress?.(); document.removeEventListener('click', click); } };

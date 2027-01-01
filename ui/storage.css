@@ -21,3 +21,7 @@
 .storage-details li span { display:block; user-select:text; }
 .storage-details li div { overflow-wrap:anywhere; }
 .storage-details .storage-line { justify-content:end; }
+.storage-letter { border-top:1px solid var(--line); padding-top:12px; }
+.storage-letter summary { cursor:pointer; font-weight:500; }
+#storage-panel .storage-letter p { margin-top:8px; user-select:text; }
+.storage-letter strong { color:var(--ink); font-weight:600; }

@@ -35,7 +35,7 @@ import { createOnboardingPreferences, mountOnboarding } from './onboarding.mjs';
 
 const state = { snapshot: { assets: [], categories: [], queue: {}, bridge: {} }, category: 'all', favoriteCategory: 'all', typeScope: 'all', query: '', categoryQuery: '', collapsedCategories: new Set(), sort: 'newest', density: 'auto', browsePreferences: loadBrowsePreferences(), browseViewport: {}, browseLayout: null, browseTotal: 0, page: 0, pageView: null, hideChildCategories: false, importMode: 'ordinary', importCategoryId: undefined, selected: new Set(), anchor: null, detail: null, inspectorOpen: false, quickCategories: false, busy: false, visible: [], receivedSnapshot: false };
 let toastTimer, disposeViewer, seekingAudio = false, syncVersion, refreshPromise, refreshTimer, refreshStopped = false;
-let updateTimer, updatePromise, updateResult = { currentVersion: '0.4.0', status: 'idle' }, checkUpdatesOnStart = true;
+let updateTimer, updatePromise, updateResult = { currentVersion: '0.4.1', status: 'idle' }, checkUpdatesOnStart = true;
 let browseResizeFrame = null;
 const $ = selector => document.querySelector(selector);
 const categorySelects = mountCategorySelects({ document });
@@ -380,7 +380,7 @@ function renderUpdateDialog() {
     : ['暂时无法检查新版', '网络暂不可用，稍后可重试；本地素材和日常使用不受影响。'];
   $('#update-status').dataset.state = status;
   $('#update-status').innerHTML = `<strong>${e(copy[0])}</strong><p>${e(copy[1])}</p>`;
-  $('#update-current-version').textContent = `当前版本 v${updateResult.currentVersion || '0.4.0'}`;
+  $('#update-current-version').textContent = `当前版本 v${updateResult.currentVersion || '0.4.1'}`;
   const reminder = $('#update-reminder-status');
   if (reminder) {
     const until = updatePromptPreferences.get().snoozedUntil;

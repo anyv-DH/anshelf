@@ -25,6 +25,7 @@ export function mountStorage({ document, api, closeDialog, icon, escapeHtml:e, t
   let pending = false;
   let paused = false;
   let offered = false;
+  let letterOpen;
   let notice = '';
   const lists = [];
 
@@ -102,6 +103,7 @@ export function mountStorage({ document, api, closeDialog, icon, escapeHtml:e, t
     lists.length = 0;
     task = data.task;
     paused = data.paused;
+    letterOpen ??= data.legacy > 0 || usage.opened > 0;
     node.innerHTML = `<div class="storage-path"><strong>${e(root)}</strong>${button('show','打开')}${data.canMove?button('move','迁移到其他盘'):''}</div>
       <div class="storage-sizes"><span>库内文件<b>${size(usage.assets)}</b></span><span>工作副本<b>${size(usage.opened)}</b></span><span>预览缓存<b>${size(usage.previews)}</b></span></div>
       <div class="storage-line"><p>新导入直接关联原文件，在 AN 中保存会修改原件。</p>${button('scan',report?'重新扫描':'扫描旧副本',!report)}</div>
@@ -110,7 +112,16 @@ export function mountStorage({ document, api, closeDialog, icon, escapeHtml:e, t
       ${results(report)}
       ${group('原文件已失效',missing,button('folder','选择文件夹批量定位'))}
       ${usage.reclaimable ? '<div class="storage-line"><span>可清理缓存 · '+size(usage.reclaimable)+'</span>'+button('clear','清理缓存')+'</div>' : ''}
+      <details class="storage-letter"${letterOpen ? ' open' : ''}>
+        <summary>给旧版用户的一封信</summary>
+        <p>大家好，我是安屿动画。</p>
+        <p>旧版导入时会在素材库里多存一份文件。从卡片点「用 AN 打开」后，你的修改可能只保存在库内那一份。</p>
+        <p>我没有在导入和打开时把这件事说清楚，既多占了大家的磁盘空间，又让大家花时间查找、核对改过的文件。<strong>对不起，给大家添麻烦了。</strong></p>
+        <p>请先保留原文件夹和旧素材库。点「扫描旧副本」可以核对内容。遇到两个版本都改过的情况，先选「保留两份」，再打开核对。</p>
+      </details>
     `;
+    const letter = node.querySelector('.storage-letter');
+    letter.addEventListener('toggle', () => { letterOpen = letter.open; });
     node.querySelectorAll('.storage-details').forEach(list => {
       list.addEventListener('toggle', () => { if (list.open && !list.querySelector('li')) more(list); });
     });

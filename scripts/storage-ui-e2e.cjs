@@ -47,8 +47,15 @@ async function main() {
     await page.reload();
     await page.locator('#workspace-tools summary').click();
     await page.locator('[data-action="storage"]').click();
+    const letter = page.locator('#storage-panel .storage-letter');
+    await page.locator('[data-action="storage-scan"]').waitFor();
+    assert.equal(await letter.count(), 1, 'Storage includes the in-app letter');
+    assert.ok(await letter.evaluate(node => node.open), 'Show the letter for a legacy library');
+    assert.match(await letter.innerText(), /对不起，给大家添麻烦了/);
+    await letter.locator('summary').click();
     await page.locator('[data-action="storage-scan"]').click();
     await page.locator('[data-action="storage-identical"]').waitFor();
+    assert.equal(await letter.evaluate(node => node.open), false, 'Scanning respects a closed letter');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(850,600));
     await page.waitForFunction(() => innerWidth <= 850);
     assert.ok(await page.locator('#storage-panel').evaluate(node => node.scrollWidth <= node.clientWidth + 1));
@@ -63,6 +70,13 @@ async function main() {
     assert.equal(current.assets[0].pendingCleanup,undefined, await page.locator('#storage-panel [role=status]').textContent());
     assert.equal(await sha256(source), hash);
     assert.equal(await sha256(path.join(base,'recycled.fla')),hash);
+    await page.reload();
+    await page.locator('#workspace-tools summary').click();
+    await page.locator('[data-action="storage"]').click();
+    await letter.waitFor();
+    assert.equal(await letter.evaluate(node => node.open), false, 'Linked libraries start with the letter collapsed');
+    await letter.locator('summary').click();
+    assert.ok(await letter.locator('p').first().isVisible());
     assert.deepEqual(errors,[]);
     console.log('Storage UI: original link, metadata, safe recycle, compact layout OK');
   } finally {

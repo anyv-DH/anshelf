@@ -382,6 +382,42 @@ test('JSFL rejects malformed and out-of-root requests before opening files', () 
   assert.deepEqual(f.events, []);
 });
 
+test('JSFL pastes a registered external FLA only with separate source trust and closes it without saving', () => {
+  const f = fakeAnimate();
+  const uri = 'file:///D|/work/%E7%B4%A0%E6%9D%90%20%23.fla';
+  Object.assign(f.request.asset, { linked: true, sourceURI: uri });
+  f.source.pathURI = uri.replace('D|', 'D:');
+  f.request.trustedSourceURI = uri;
+  const run = trusted => JSON.parse(f.context.AnShelfInsertWhole(JSON.stringify(f.request), f.request.managedRoot, trusted));
+  assert.equal(run(undefined).ok, false);
+  assert.equal(run('file:///D|/work/other.fla').ok, false);
+  assert.deepEqual(f.events, []);
+  const pasted = run(uri);
+  assert.equal(pasted.ok, true, pasted.error);
+  assert.equal(f.source.closed, true);
+  assert.equal(f.active(), f.target);
+  assert.equal(f.events.filter(event => event === 'paste-target').length, 1);
+});
+
+test('JSFL never pastes a linked FLA into itself, including reuse, or mutates an already open source', () => {
+  const f = fakeAnimate();
+  const uri = 'file:///D|/work/edited.fla';
+  Object.assign(f.request.asset, { linked: true, sourceURI: uri });
+  f.source.pathURI = uri;
+  f.source.library.items.push({ name: 'AnShelf/' + HASH + '/whole' });
+  f.documents.push(f.source);
+  const run = () => JSON.parse(f.context.AnShelfInsertWhole(JSON.stringify(f.request), f.request.managedRoot, uri));
+  assert.match(run().error, /打开|关闭/);
+  f.fl.setActiveWindow(f.source);
+  f.source.getTimeline().currentFrame = 1;
+  const before = JSON.stringify(f.source.library.items);
+  assert.match(run().error, /当前|源文档/);
+  assert.equal(JSON.stringify(f.source.library.items), before);
+  assert.equal(f.source.getTimeline().currentFrame, 1);
+  assert.equal(f.source.closed, false);
+  assert.deepEqual(f.events, []);
+});
+
 test('JSFL rejects Animate returning the target document after source-open failure without modifying or closing it', () => {
   const f = fakeAnimate();
   const before = JSON.stringify(f.target.library.items);

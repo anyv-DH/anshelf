@@ -214,10 +214,12 @@ test('a temporarily locked old preview is retried without a zero-delay cleanup l
   assert.equal(scheduled.size, 0);
 });
 
-test('desktop picker limits replacement to one local image and shutdown closes cleanup', async () => {
+test('desktop picker limits replacement to one local image and shutdown closes cleanup', async t => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-preview-profile-'));
+  t.after(() => fs.rm(appData, { recursive: true, force: true }));
   const app = new EventEmitter();
   Object.assign(app, { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
-    getVersion: () => '0.3.10', getPath: () => 'C:\\AppData', getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
+    getVersion: () => '0.3.10', getPath: () => appData, getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
   let callbacks, pickerOptions, closed = 0;
   class FakeWindow {
     constructor() { this.webContents = { setWindowOpenHandler() {}, on() {}, removeListener() {} }; }
@@ -227,11 +229,11 @@ test('desktop picker limits replacement to one local image and shutdown closes c
     dialog: { showOpenDialog: async (_window, options) => { pickerOptions = options; return { canceled: true, filePaths: [] }; }, showErrorBox: (title, message) => { throw new Error(title + message); } },
     ipcMain: { on() {}, handle() {}, removeHandler() {}, removeListener() {} }, protocol: { registerSchemesAsPrivileged() {}, handle() {} },
     session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: {}, nativeImage: {}, net: {} };
-  const context = { require: name => name === 'electron' ? electron : name === './host.cjs' ? { createHost: async value => { callbacks = value; return { api: {}, library: {}, close() { closed++; } }; } }
+  const context = { require: name => name === 'electron' ? electron : name === './host.cjs' ? { createHost: async value => { callbacks = value; return { api: {}, library: { root: value.root }, close() { closed++; } }; } }
     : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) }
     : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true }
     : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name),
-    __dirname: path.join(__dirname, '../desktop'), process: { env: {}, resourcesPath: 'C:\\resources' }, URL, Response };
+    __dirname: path.join(__dirname, '../desktop'), process: { env: { ANSHELF_DATA_DIR: path.join(app.getPath('appData'),'AnShelf') }, resourcesPath: 'C:\\resources' }, URL, Response };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(Array.from(await callbacks.pickPreviewFile({ name: '人物' })), []);

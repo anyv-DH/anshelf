@@ -5,24 +5,33 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createHost } = require('../desktop/host.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
-async function fixture(t, options = {}, name = '女主角.fla', mode = 'ordinary') {
+async function fixture(t, options = {}, name = '女主角.fla', mode = 'ordinary', { legacy = false } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-duplicate-'));
-  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  let host;
+  t.after(async () => {
+    host?.close();
+    await host?.queue.idle();
+    await fs.rm(base, { recursive: true, force: true });
+  });
   const source = path.join(base, name);
   await fs.writeFile(source, 'original');
   const revealed = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); }, ...options });
-  await host.api.importPaths([source], { mode });
+  const root = path.join(base, 'library');
+  if (legacy) await writeLegacyManagedLibrary(root, source, { assetType: mode });
+  host = await createHost({ root, render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); }, ...options });
+  if (!legacy) await host.api.importPaths([source], { mode });
   await host.queue.idle();
   return { base, source, host, revealed, asset: host.library.snapshot().assets[0] };
 }
 
-test('explicit duplication adds an independent asset with the latest managed bytes and reveals its readable filename', async t => {
+test('explicit duplication copies the latest linked bytes into its own managed file and reveals it', async t => {
   const { host, source, base, revealed, asset } = await fixture(t);
-  const originalManaged = host.library.assetPath(asset.id);
+  const original = host.library.assetPath(asset.id);
+  assert.equal(original, source);
   const externalFiles = (await fs.readdir(base)).sort();
-  await fs.writeFile(originalManaged, 'saved-in-Animate');
+  await fs.writeFile(original, 'saved-in-Animate');
   const result = await host.api.duplicateInFolder(asset.id);
   await host.queue.idle();
   const copy = host.library.getAsset(result.assetId);
@@ -34,8 +43,7 @@ test('explicit duplication adds an independent asset with the latest managed byt
   assert.notEqual(copy.managedPath, host.library.getAsset(asset.id).managedPath);
   assert.equal(copy.hash, host.library.getAsset(asset.id).hash);
   assert.equal(await fs.readFile(result.file, 'utf8'), 'saved-in-Animate');
-  assert.equal(await fs.readFile(originalManaged, 'utf8'), 'saved-in-Animate');
-  assert.equal(await fs.readFile(source, 'utf8'), 'original');
+  assert.equal(await fs.readFile(source, 'utf8'), 'saved-in-Animate');
   assert.deepEqual(revealed, [result.file]);
   assert.equal(host.library.snapshot().assets.length, 2);
   assert.deepEqual((await fs.readdir(base)).sort(), externalFiles);
@@ -60,7 +68,8 @@ test('simultaneous copies receive unique asset identities and suffixes without o
 
 test('a missing external source still duplicates the managed asset without asking for a destination', async t => {
   let picks = 0;
-  const { host, base, source, revealed, asset } = await fixture(t, { pickDuplicateFolder: async () => { picks++; return []; } });
+  const { host, base, source, revealed, asset } = await fixture(t,
+    { pickDuplicateFolder: async () => { picks++; return []; } }, undefined, undefined, { legacy: true });
   await fs.unlink(source);
   const result = await host.api.duplicateInFolder(asset.id);
   await host.queue.idle();
@@ -87,14 +96,14 @@ test('declining duplication leaves all files and records unchanged and never rev
   assert.deepEqual(revealed, []);
 });
 
-test('declining copy after an AN save leaves the index, preview queue and managed filename untouched', async t => {
+test('declining copy after an AN save leaves the index, preview queue and linked filename untouched', async t => {
   let renderCount = 0;
   const { host, base, revealed, asset } = await fixture(t, {
     confirmDuplicate: async () => false,
     render: async () => { renderCount++; return { previewPath: null }; },
   });
-  const managed = host.library.assetPath(asset.id);
-  await fs.writeFile(managed, 'saved-in-Animate-after-import');
+  const original = host.library.assetPath(asset.id);
+  await fs.writeFile(original, 'saved-in-Animate-after-import');
   const beforeIndex = await fs.readFile(path.join(host.root, 'library.json'), 'utf8');
   const beforeAsset = host.library.getAsset(asset.id);
   const beforeFiles = (await fs.readdir(base, { recursive: true })).sort();
@@ -103,8 +112,8 @@ test('declining copy after an AN save leaves the index, preview queue and manage
   await host.queue.idle();
   assert.equal(await fs.readFile(path.join(host.root, 'library.json'), 'utf8'), beforeIndex);
   assert.deepEqual(host.library.getAsset(asset.id), beforeAsset);
-  assert.equal(host.library.assetPath(asset.id), managed);
-  assert.equal(await fs.readFile(managed, 'utf8'), 'saved-in-Animate-after-import');
+  assert.equal(host.library.assetPath(asset.id), original);
+  assert.equal(await fs.readFile(original, 'utf8'), 'saved-in-Animate-after-import');
   assert.equal(renderCount, beforeRenderCount);
   assert.deepEqual((await fs.readdir(base, { recursive: true })).sort(), beforeFiles);
   assert.deepEqual(revealed, []);
@@ -116,7 +125,7 @@ test('audio duplication adds a managed independent asset with its extension and 
   const { host, base, source, asset, revealed } = await fixture(t, {
     pickDuplicateFolder: async () => { picks++; throw new Error('must not pick a destination'); },
     render: async () => { renders++; throw new Error('must not render audio'); },
-  }, '鼓点.wav', 'audio');
+  }, '鼓点.wav', 'audio', { legacy: true });
   await fs.unlink(source);
   const beforeFiles = (await fs.readdir(host.root, { recursive: true })).filter(name => name.endsWith('.wav'));
   const result = await host.api.duplicateInFolder(asset.id);
@@ -152,7 +161,7 @@ test('duplication rejects unknown IDs and raw paths without changing the library
 });
 
 test('duplication refuses a linked managed source directory without copying or revealing it', async t => {
-  const { host, base, asset, revealed } = await fixture(t);
+  const { host, base, asset, revealed } = await fixture(t, {}, undefined, undefined, { legacy: true });
   const managedAssets = path.join(host.root, 'assets');
   const realAssets = path.join(host.root, 'real-assets');
   await fs.rename(managedAssets, realAssets);
@@ -196,7 +205,7 @@ test('AN current-document imports are deduplicated and exposed only as a host-si
 });
 
 test('adding an already managed AN document reconciles saved bytes without copying or reclassifying it', async t => {
-  const { host, asset } = await fixture(t, {}, '旋转特效.fla', 'effect');
+  const { host, asset } = await fixture(t, {}, '旋转特效.fla', 'effect', { legacy: true });
   const file = host.library.assetPath(asset.id);
   await fs.writeFile(file, 'updated-effect');
   const first = await host.importCurrentDocument(file);
@@ -222,7 +231,7 @@ test('adding an external file already in the effect library preserves its type a
   assert.equal(host.library.snapshot().assets.length, 1);
 });
 
-test('adding duplicate external 2K effects only records the source without touching previews or generating files', async t => {
+test('adding a same-byte AN document from a different path leaves the existing 2K effect intact', async t => {
   let renders = 0;
   const { host, base, source, asset } = await fixture(t, { render: async () => { renders++; return { previewPath: null }; } }, '旋转特效.fla', 'effect');
   const category = await host.api.createCategory('战斗特效', null, 'effect');
@@ -235,24 +244,29 @@ test('adding duplicate external 2K effects only records the source without touch
   await fs.copyFile(source, otherSource);
   await fs.writeFile(path.join(otherDirectory, '同一特效.png'), 'new-sidecar-must-not-replace-current-preview');
   const before = host.library.getAsset(asset.id);
-  const filesBefore = (await fs.readdir(host.root, { recursive: true })).sort();
+  const payloadsBefore = await fs.readdir(path.join(host.root, 'assets'));
   const rendersBefore = renders;
   const result = await host.importCurrentDocument(otherSource);
   await host.queue.idle();
   const after = host.library.getAsset(asset.id);
-  assert.equal(result.assetId, asset.id);
-  assert.equal(result.duplicate, true);
+  assert.notEqual(result.assetId, asset.id);
+  assert.equal(result.duplicate, false);
   assert.equal(after.previewResolution, 2048);
   assert.equal(after.previewRevision, before.previewRevision);
   assert.equal(after.previewPath, before.previewPath);
   assert.equal(after.previewOrigin, before.previewOrigin);
   assert.equal(after.assetType, before.assetType);
   assert.deepEqual(after.categoryIds, before.categoryIds);
+  assert.deepEqual(await fs.readdir(path.join(host.root, 'assets')), payloadsBefore);
+  assert.deepEqual(after.sourcePaths, [await fs.realpath(source)]);
+  const separate = host.library.getAsset(result.assetId);
+  assert.equal(separate.hash, after.hash);
+  assert.deepEqual(separate.sourcePaths, [await fs.realpath(otherSource)]);
+  assert.equal(separate.previewOrigin, 'sidecar');
+  const reimported = await host.importCurrentDocument(otherSource);
+  assert.equal(reimported.assetId, result.assetId);
+  assert.equal(reimported.duplicate, true);
   assert.equal(renders, rendersBefore);
-  assert.deepEqual((await fs.readdir(host.root, { recursive: true })).sort(), filesBefore);
-  assert.ok(after.sourcePaths.includes(await fs.realpath(otherSource)));
-  await host.importCurrentDocument(otherSource);
-  assert.equal(host.library.getAsset(asset.id).sourcePaths.length, after.sourcePaths.length);
 });
 
 test('current-document import rejects missing, non-FLA, linked and unregistered managed paths', async t => {

@@ -25,3 +25,10 @@ test('group UI opens a flat image grid with individual actions and no view switc
   assert.doesNotMatch(html, /视角切换|下一视角|carousel|slider|data-scene-active/i);
   assert.ok(!html.includes('local-c'));
 });
+test('a missing image in a scene group can be relinked without removing it from the group', () => {
+  const html = sceneGroupDialog(groups[0], [{ ...assets[0], sourceMissing: true }, assets[1]]);
+  assert.match(html, /data-action="relink-source" data-id="a"[^>]*>[\s\S]*?原文件失效/);
+  assert.match(html, /data-action="zoom-preview" data-id="a"/);
+  assert.doesNotMatch(html, /data-action="send" data-id="a"|data-drag-id="a"/);
+  assert.match(html, /data-action="send" data-id="b"/);
+});

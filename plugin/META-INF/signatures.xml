@@ -8,33 +8,33 @@
 <Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
 </Transforms>
 <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
-<DigestValue>MX2xaPYwnE0weLjoyA0/sa0ltDdtVGHK4zJy/cLQ6vs=</DigestValue>
+<DigestValue>5jyBAnO/rIVMMkNqFCfcGQPfAtqE5mtZV/SfB+tbg+Y=</DigestValue>
 </Reference>
 </SignedInfo>
-<SignatureValue Id="PackageSignatureValue">QtSQpwbDxXXeyAqPgA2RATXq+7IW+BcnjIfWW8L9sXZBMHDb/+Icd2y/S+Ki5or/
-cnW36d02KZa3Sya13bih9R/qU+NgKRPW4xnlflQrHyOuLPFHwp33+wt5UnLwYyx8
-MKv0ccLCjVrypb0g8pn+GRxjEe5/Q/CoA5eOWSjvI80=</SignatureValue>
+<SignatureValue Id="PackageSignatureValue">sOsg+1juExtwW86uTpqIe6lMoyxGgrrQMus3TPWwEL75ii7LrUin+radCrhKdCok
+UpsDbWlIW3M2shAOI315FkhaTfs8At+wqiLuCdMAbLvG8xEcetGP4fS/N7wrbbuC
+qK75fh/xPg/CozFHAvhl+sadrXB0mMGQYmCFY+P3uyg=</SignatureValue>
 
 <KeyInfo>
 <X509Data>
-<X509Certificate>MIICDTCCAXYCCQDV4HXcPE2AWTANBgkqhkiG9w0BAQsFADBLMQswCQYDVQQGEwJD
+<X509Certificate>MIICDTCCAXYCCQD4PgzmyBGwsTANBgkqhkiG9w0BAQsFADBLMQswCQYDVQQGEwJD
 TjEOMAwGA1UECAwFTG9jYWwxEDAOBgNVBAoMB0FuU2hlbGYxGjAYBgNVBAMMEUFu
-U2hlbGYgTG9jYWwgQ0VQMB4XDTI2MTEyODE2MDczNloXDTM2MTEyNTE2MDczNlow
+U2hlbGYgTG9jYWwgQ0VQMB4XDTI2MTIzMDE0NDEzOVoXDTM2MTIyNzE0NDEzOVow
 SzELMAkGA1UEBhMCQ04xDjAMBgNVBAgMBUxvY2FsMRAwDgYDVQQKDAdBblNoZWxm
 MRowGAYDVQQDDBFBblNoZWxmIExvY2FsIENFUDCBnzANBgkqhkiG9w0BAQEFAAOB
-jQAwgYkCgYEA0ElGf0iHqOL4yz7uea16ONrcFP5LiVTzIGCosEfnvxdtGq3ALMDU
-rJBYpvk3NDbPZMbP4cALs4MRHV36gGoWqp6lybvR+GHnkpbzMqLiX6I+q9ErHYf0
-8H/kfyyCSZUzUoqh9sj1bYMKX7vR5klHZvZOTeBRIIBvuMvAlDeWmCMCAwEAATAN
-BgkqhkiG9w0BAQsFAAOBgQCqXzzWFVZNrUwn8u357g3ER6oMkA8OjsMh5w88UoRV
-ArTT2PJ9WYsgj9zgSN5wK6cURrJFVZ6RAMs72Bg93y1BKObmDxTqam/hUflcBKlN
-8efU0qcGWrGh9M1SehtK86eA5BOCdrL5qXmckvRvsuez/fiaAxC/JRykhUMG7rA1
-Zg==
+jQAwgYkCgYEAvO2rtoJx6r9/1qVEyPXdGrpr4UZ3N/WqwBzO2OcwoGo3u+pZC2Q2
++5x6+QMjbBroJHlCv83jdhpINIqaLfLoVmsRDXjYieKkkLb26LxRPfZEB/ewvCZ6
+3JDb1XK7j69pqUNWUvZh80fJqcM/RMAYt2db9zqZjoiJlIFN6PLilI8CAwEAATAN
+BgkqhkiG9w0BAQsFAAOBgQCGhwdAgWEYz4PMSkfeGculzaURAII7BASPxrs+DMqq
+7cmKX5qTXN4y2DgDOiTw4qdUZBze6wECwzgPCyi3gzaChcNWzskuBp6Q/I2m43dP
+yRRz/PmxFRSslYg4FUHOL5VjgzqCA0RYvE5wJ+HLWX8QDTBvyk12WSX62TwoPPdI
+pw==
 </X509Certificate>
 </X509Data>
 </KeyInfo>
 <Object>
 <Manifest Id="PackageContents">
-<Reference URI="mimetype"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>b07Onu9cTlGK1WpvgtFOlfk+Tl0HscuNIt6GZtesPX8=</DigestValue></Reference><Reference URI="audio-search.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>cY9eSAX26MpXrKYzN0guY1rIZ1nHdw5yDSfmxPNJtp0=</DigestValue></Reference><Reference URI="audio-search.js"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>zNYe+5pbdrKMzrv59JlIDirIZCif7x/tyPTI+ZO1up8=</DigestValue></Reference><Reference URI="CSXS/manifest.xml"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AdQAtvxZGvJOLMLs26PDSBJJ2wrVjhvbdTShjbfustY=</DigestValue></Reference><Reference URI="icon.png"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AZptD9uBtUjjm8CT9RbJNNU8g4pPNznPYWppDaUzpTA=</DigestValue></Reference><Reference URI="import-settings.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>nHPiIp6s86KqT8MxpL1MHGG3Mzxqq9d/OrHQeW/u3H0=</DigestValue></Reference><Reference URI="index.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>JrO1+DrXIh5kHCgmu8ytjGCphf4hBkiXl2zmKTJfDGY=</DigestValue></Reference><Reference URI="insert-whole.jsfl"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>cmhDvK1oSzWeywbEM24hurHJSwHXgGAqljGfSq0gaGg=</DigestValue></Reference><Reference URI="panel.js"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>Y7Gt8xggxlQDPNRhmF5ryOVQc7X4/cleocYXBmcWY0w=</DigestValue></Reference><Reference URI="queue.cjs"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>g6AeIffMEuqKRi4hM6rvBCwhX/zpvBILCxCyBwJMG88=</DigestValue></Reference><Reference URI="README.md"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>KSywKYNWT+TohnhMqr1dqkRpP8lxsiyE5eubdclMtyM=</DigestValue></Reference><Reference URI="style.css"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>OPXnGoYAl8UY8sDqo3S9DcKFXXYPo+R46l6cYylfrRQ=</DigestValue></Reference></Manifest>
+<Reference URI="mimetype"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>b07Onu9cTlGK1WpvgtFOlfk+Tl0HscuNIt6GZtesPX8=</DigestValue></Reference><Reference URI="audio-search.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>cY9eSAX26MpXrKYzN0guY1rIZ1nHdw5yDSfmxPNJtp0=</DigestValue></Reference><Reference URI="audio-search.js"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>yhsIo4a9EYSMlPx8pJnyO9tiwZwC+UsqsSRMNZXolTc=</DigestValue></Reference><Reference URI="CSXS/manifest.xml"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>FBDo+oSHBaNePudtNYTZYfOS/H0kSmIhW9Z576n0xhA=</DigestValue></Reference><Reference URI="icon.png"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>AZptD9uBtUjjm8CT9RbJNNU8g4pPNznPYWppDaUzpTA=</DigestValue></Reference><Reference URI="import-settings.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>nHPiIp6s86KqT8MxpL1MHGG3Mzxqq9d/OrHQeW/u3H0=</DigestValue></Reference><Reference URI="index.html"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>JrO1+DrXIh5kHCgmu8ytjGCphf4hBkiXl2zmKTJfDGY=</DigestValue></Reference><Reference URI="insert-whole.jsfl"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>s8jgwVhxUFTTGutgb2LN3Ceib4f5dhc4JBSzpfKHZy4=</DigestValue></Reference><Reference URI="panel.js"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>5QFncjvTKKy41CZA7ruO6yT8K4Y6x0fHMT7pT9Kj8A8=</DigestValue></Reference><Reference URI="queue.cjs"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>hn0aLZP1kbvhpKfcbVX52o0LdnkachRagzsIMedf0Kw=</DigestValue></Reference><Reference URI="README.md"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>D8Xotk3St0Z8E8ndcw3sygc1WGsUy8H6xRL3TjO4rmk=</DigestValue></Reference><Reference URI="style.css"><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>OPXnGoYAl8UY8sDqo3S9DcKFXXYPo+R46l6cYylfrRQ=</DigestValue></Reference></Manifest>
 </Object>
 </Signature>
 </signatures>

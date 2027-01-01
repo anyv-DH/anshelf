@@ -1,13 +1,17 @@
 /* Copyright (c) 2026 安屿动画. Licensed under Apache-2.0; see NOTICE. */
-const {app,BrowserWindow,dialog,ipcMain,protocol,net,shell,nativeImage,session,screen}=require('electron');
+const {app,BrowserWindow,dialog,ipcMain,protocol,net,shell,nativeImage,session,screen,clipboard}=require('electron');
 const path=require('node:path');
 const fs=require('node:fs/promises');
 const {spawn}=require('node:child_process');
 const {randomUUID}=require('node:crypto');
 const {pathToFileURL}=require('node:url');
+const {openStorage,registerStorage}=require('./storage-service.cjs');
 const {createHost}=require('./host.cjs');
 const {createImportSelections,registerImportSelectionIpc}=require('./import-selection.cjs');
 const {createWatchedFolders}=require('./watched-folders.cjs');
+const {createAgentAccess}=require('./agent-access.cjs');
+const {agentPrompt}=require('./agent-prompt.cjs');
+const {commandId,createLocalAgent}=require('./local-agent.cjs');
 const {THEME_BACKGROUNDS}=require('./themes.cjs');
 const {createRenderer}=require('./previews.cjs');
 const {createMediaResponse}=require('./media.cjs');
@@ -24,7 +28,7 @@ const {createUpdateDownloader}=require('./update-download.cjs');
 const {createUpdateService}=require('./update-service.cjs');
 const {resolveManagedPath}=require('../core/bridge.cjs');
 protocol.registerSchemesAsPrivileged([{scheme:'anshelf',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
-let win,host,documentImports,updates,skin,confirmations,updateService,importSelections,disposeImportSelections,watchedFolders;
+let win,host,storage,documentImports,updates,skin,confirmations,updateService,importSelections,disposeImportSelections,watchedFolders,agentAccess,localAgent;
 async function openAnimateFile(file){
   const executable=process.env.ANSHELF_ANIMATE_EXE;
   if(executable){
@@ -55,12 +59,40 @@ async function pickImportFolder({mode='ordinary'}={}){
   const result=await dialog.showOpenDialog(win,{title:IMPORT_PICKERS[mode].title+'文件夹',properties:['openDirectory']});
   return result.canceled?[]:result.filePaths;
 }
-if(!app.requestSingleInstanceLock())app.quit();
-app.on('second-instance',()=>{if(win){win.show();win.focus();}});
-app.whenReady().then(async()=>{
+const localCommand=process.platform==='win32'?commandId(process.argv):null;
+const primary=app.requestSingleInstanceLock({localCommand});
+if(!primary)app.quit();
+app.commandLine?.appendSwitch('disable-gpu-shader-disk-cache');
+app.commandLine?.appendSwitch('disable-http-cache');
+function showWindow(){
+  if(!win||win.isDestroyed())return;
+  if(win.isMinimized())win.restore();
+  win.show();win.focus();
+}
+const ready=primary&&app.whenReady().then(async()=>{
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_request,callback)=>callback({cancel:true}));
-  const root=process.env.ANSHELF_DATA_DIR||path.join(app.getPath('appData'),'AnShelf');
+  const base=path.join(app.getPath('appData'),'AnShelf');
+  let movingWindow;
+  const labels = {scanning:'检查文件',copying:'迁移素材',verifying:'核对内容',cleaning:'整理旧目录'};
+  let lastLabel;
+  async function onProgress({ phase, done, total }) {
+    if (!movingWindow) {
+      movingWindow = new BrowserWindow({ width:410, height:152, autoHideMenuBar:true, resizable:false,
+        closable:false, maximizable:false, backgroundColor:'#202125',
+        webPreferences:{ sandbox:true, contextIsolation:true, nodeIntegration:false } });
+      const content = '<meta charset="utf-8"><body style="font:15px system-ui;color:#eee;background:#202125;padding:20px">正在搬迁素材库，完成后将自动打开管理器。</body>';
+      await movingWindow.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(content));
+    }
+    const percent = total ? Math.floor(done / total * 100) : 0;
+    const label = labels[phase] + (total ? '  ' + percent + '%' : '');
+    if (lastLabel === label || movingWindow.isDestroyed()) return;
+    lastLabel = label;
+    movingWindow.setTitle(label);
+    movingWindow.setProgressBar(total ? done / total : 2);
+  }
+  const root=process.env.ANSHELF_DATA_DIR || await openStorage({app,base,dialog,onProgress});
   win=new BrowserWindow({width:1480,height:940,minWidth:850,minHeight:600,frame:false,icon:path.join(__dirname,'icon.ico'),backgroundColor:'#171520',title:'安安素材管理器',autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
+  movingWindow?.destroy();
   const reportWindowActivity=()=>{if(!win.isDestroyed())win.webContents.send('shelf:window-activity',win.isFocused()&&!win.isMinimized()&&win.isVisible());};
   for(const event of ['blur','minimize','hide','focus','restore','show'])win.on?.(event,reportWindowActivity);
   const windowMode=createWindowMode(win);
@@ -72,7 +104,7 @@ app.whenReady().then(async()=>{
   for(const [channel,action] of Object.entries({'shelf:plugin-status':()=>pluginUpdater.status(),'shelf:plugin-install':()=>pluginUpdater.install()}))ipcMain.handle(channel,async event=>{if(event.sender!==win.webContents)throw new Error('操作不允许');return action();});
   registerUpdateIpc({ipcMain,webContents:win.webContents,checker:updates,openExternal:url=>shell.openExternal(url)});
   updateService=createUpdateService({version:app.getVersion(),mode:app.isPackaged?(process.env.PORTABLE_EXECUTABLE_FILE?'portable':'installed'):null,
-    downloader:createUpdateDownloader({directory:path.join(app.getPath('appData'),'AnShelfUpdates')}),
+    downloader:createUpdateDownloader({directory:path.join(root,'updates')}),
     onProgress:progress=>{if(!win.isDestroyed())win.webContents.send('shelf:update-progress',progress);},
     launch:async result=>{
       // PowerShell cannot read inside app.asar. Extract only this bundled helper
@@ -101,7 +133,46 @@ app.whenReady().then(async()=>{
     setTheme:async(theme)=>{win.setBackgroundColor(THEME_BACKGROUNDS[theme]);return theme;},
     windowAction:async(action)=>windowMode.action(action),
     openPluginFolder:async()=>{const error=await shell.openPath(app.isPackaged?path.join(process.resourcesPath,'AnimatePlugin'):path.join(app.getAppPath(),'plugin'));if(error)throw new Error('无法打开 AN 面板文件夹：'+error);return true;}});
+  storage=registerStorage({ipcMain,win,host,base,shell,app,dialog});
+  let lastCheck=0;
+  function checkSources(){
+    if(!host?.checkSources || Date.now()-lastCheck<3000)return;
+    lastCheck=Date.now();
+    void host.checkSources().catch(error=>{
+      if(!win.isDestroyed())win.webContents.send('shelf:drag-error','原文件检查失败 · '+error.message);
+    });
+  }
+  win.on?.('focus',checkSources);
   importSelections=createImportSelections({excludedRoot:root,pickFiles:pickImportFiles,pickFolder:pickImportFolder,importPaths:(paths,options)=>host.api.importPaths(paths,options)});
+  const showSearch=async query=>{
+    if(!win||win.isDestroyed())throw new Error('素材管理器窗口未就绪');
+    showWindow();
+    win.webContents.send('shelf:agent-search',query);
+  };
+  agentAccess=createAgentAccess({host,version:app.getVersion(),showSearch});
+  if(process.platform==='win32'&&process.env.LOCALAPPDATA){
+    localAgent=createLocalAgent({host,commands:path.join(process.env.LOCALAPPDATA,'AnShelf-Agent-Commands'),showSearch});
+  }
+  ipcMain.handle('shelf:agent-access',async(event,action)=>{
+    if(event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('操作不允许');
+    switch(action){
+      case 'status': break;
+      case 'copy':
+        await agentAccess.enable();
+        clipboard.writeText(agentPrompt(agentAccess.connection()));
+        break;
+      case 'stop': await agentAccess.disable(); break;
+      case 'pick': {
+        const picked=await dialog.showOpenDialog(win,{title:'选取允许 Agent 导入素材的文件夹',properties:['openDirectory','createDirectory']});
+        if(!picked.canceled)await agentAccess.setImportDirectory(picked.filePaths[0]);
+        break;
+      }
+      case 'clear': await agentAccess.setImportDirectory(null); break;
+      default: throw new Error('操作不允许');
+    }
+    const state=agentAccess.status();
+    return {...state,localCommands:app.isPackaged&&Boolean(localAgent),promptPreview:state.enabled?agentPrompt({url:state.url}):null};
+  });
   const watchedReady=createWatchedFolders({root,importPaths:(paths,options)=>host.api.importPaths(paths,options),onAdded:count=>{
     if(!win.isDestroyed())win.webContents.send('shelf:import-notice',`监控文件夹已自动导入 ${count} 份素材`);
   }}).then(service=>{watchedFolders=service;return {service};},error=>({error}));
@@ -133,9 +204,18 @@ app.whenReady().then(async()=>{
   } catch (error) { win.webContents.once?.('did-finish-load',()=>win.webContents.send('shelf:drag-error','舞台拖动暂不可用：'+String(error.message||error))); }
   await win.loadFile(path.join(__dirname,'../dist/index.html'));
   if(win.isFocused)reportWindowActivity();
+  checkSources();
   documentImports=await createDocumentImportReceiver({root,importDocument:(file,options)=>host.importCurrentDocument(file,options),onResult:result=>{
     if(!win.isDestroyed())win.webContents.send('shelf:import-notice',result.ok?`AN 当前文档已${result.updated?'更新':'加入'}素材库：${result.name}`:`AN 文档加入失败：${result.error||'请重试'}`);
   }});
-}).catch(error=>{dialog.showErrorBox('安安素材管理器启动失败',error.message);app.quit();});
-app.on('before-quit',()=>{watchedFolders?.close();importSelections?.close();disposeImportSelections?.();host?.close?.();documentImports?.close();updates?.close();confirmations?.close();updateService?.close();});
+  return true;
+}).catch(error=>{dialog.showErrorBox('安安素材管理器启动失败',error.message);app.quit();return false;});
+if(primary){
+  if(localCommand)void ready.then(ok=>ok&&localAgent?.handle(localCommand));
+  app.on('second-instance',(_event,_argv,_cwd,data)=>{
+    if(data?.localCommand){void ready.then(ok=>ok&&localAgent?.handle(data.localCommand));return;}
+    showWindow();
+  });
+}
+app.on('before-quit',()=>{storage?.close();localAgent?.close();void agentAccess?.disable();watchedFolders?.close();importSelections?.close();disposeImportSelections?.();host?.close?.();documentImports?.close();updates?.close();confirmations?.close();updateService?.close();});
 app.on('window-all-closed',()=>app.quit());

@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Library } = require('../core/library.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHlcAAAAASUVORK5CYII=', 'base64');
 
 async function setup(t) {
@@ -25,7 +26,9 @@ test('fresh libraries have the eight requested system roots in order', async t =
     ['effect', '特效', 'effect'], ['creature', '动物异兽', 'ordinary'],
     ['audio', '音效', 'audio'], ['bgm', 'BGM', 'audio'],
   ]);
-  assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).taxonomyVersion, 2);
+  const index = JSON.parse(await fs.readFile(file, 'utf8'));
+  assert.equal(index.version, 2);
+  assert.equal(index.taxonomyVersion, 2);
 });
 
 test('v1 taxonomy upgrade preserves old roots, memberships and original bytes', async t => {
@@ -33,7 +36,9 @@ test('v1 taxonomy upgrade preserves old roots, memberships and original bytes', 
   const source = path.join(base, 'old.wav');
   await fs.writeFile(source, 'legacy-audio');
   const audio = library.snapshot().categories.find(c => c.systemKey === 'audio');
-  const asset = (await library.importPaths([source], { mode: 'audio', categoryId: audio.id })).assets[0];
+  const asset = await writeLegacyManagedLibrary(root, source, { categoryId: audio.id, categoryIds: [audio.id] }, {
+    categories: library.snapshot().categories,
+  });
   const old = JSON.parse(await fs.readFile(file, 'utf8'));
   old.taxonomyVersion = 1;
   old.categories = old.categories.filter(c => !['creature', 'bgm'].includes(c.systemKey));
@@ -54,7 +59,7 @@ test('v1 taxonomy upgrade preserves old roots, memberships and original bytes', 
   assert.deepEqual(await fs.readFile(file), persisted);
 });
 
-test('image import is deduplicated, immediately previewable and persistent without rewriting sources', async t => {
+test('image import previews the linked original and reuses its record without rewriting or copying bytes', async t => {
   const { source, root, library } = await setup(t);
   const before = await fs.stat(source);
   const result = await library.importPaths([source], { mode: 'image', previewResolution: 512 });
@@ -65,7 +70,12 @@ test('image import is deduplicated, immediately previewable and persistent witho
   assert.equal(asset.assetType, 'ordinary');
   assert.equal(asset.extension, '.png');
   assert.equal(asset.previewStatus, 'ready');
-  assert.ok(asset.previewPath);
+  assert.equal(asset.previewPath, null);
+  assert.equal(asset.previewOrigin, 'source');
+  assert.equal(asset.managedPath, null);
+  assert.deepEqual(asset.sourcePaths, [await fs.realpath(source)]);
+  assert.equal(library.assetPath(asset.id), asset.sourcePaths[0]);
+  assert.equal(library.previewPath(asset.id), asset.sourcePaths[0]);
   assert.deepEqual(await fs.readFile(library.assetPath(asset.id)), PNG);
   assert.deepEqual(await fs.readFile(library.previewPath(asset.id)), PNG);
   assert.deepEqual(await fs.readFile(source), PNG);
@@ -74,8 +84,10 @@ test('image import is deduplicated, immediately previewable and persistent witho
   assert.equal(duplicate.added, 0);
   assert.equal(duplicate.duplicates, 1);
   assert.equal(duplicate.assets[0].id, asset.id);
+  for (const folder of ['assets', 'previews']) assert.deepEqual(await fs.readdir(path.join(root, folder)), []);
   const reopened = await Library.open(root);
   assert.equal(reopened.getAsset(asset.id).kind, 'image');
+  assert.equal(reopened.previewPath(asset.id), asset.sourcePaths[0]);
   assert.deepEqual(await fs.readFile(reopened.previewPath(asset.id)), PNG);
 });
 
@@ -127,7 +139,7 @@ test('invalid copy destinations fail before creating payloads or changing the in
   }
 });
 
-test('image duplicates have independent managed files and previews and persist separately', async t => {
+test('explicit image copies preview their own managed file and persist separately', async t => {
   const { source, root, library } = await setup(t);
   const original = (await library.importPaths([source], { mode: 'image' })).assets[0];
   const project = await library.createProject('副本项目');
@@ -135,7 +147,9 @@ test('image duplicates have independent managed files and previews and persist s
   assert.equal(copy.kind, 'image');
   assert.equal(copy.previewStatus, 'ready');
   assert.notEqual(copy.managedPath, original.managedPath);
-  assert.notEqual(copy.previewPath, original.previewPath);
+  assert.equal(copy.previewPath, null);
+  assert.equal(library.previewPath(copy.id), library.assetPath(copy.id));
+  assert.notEqual(library.previewPath(copy.id), library.previewPath(original.id));
   assert.deepEqual(copy.categoryIds, [project.id]);
   assert.deepEqual(await fs.readFile(library.assetPath(copy.id)), PNG);
   assert.deepEqual(await fs.readFile(library.previewPath(copy.id)), PNG);
@@ -153,7 +167,7 @@ test('v1 upgrades preserve an intentionally removed default character child', as
   assert.equal((await Library.open(root)).snapshot().categories.some(c => c.name === '现代都市'), false);
 });
 
-test('a failed image index commit rolls back newly created image and preview files', async t => {
+test('a failed linked image index commit leaves the index, original and library directories intact', async t => {
   const { source, root, library, file } = await setup(t);
   const before = await fs.readFile(file);
   const beforeFiles = (await fs.readdir(root, { recursive: true })).sort();
@@ -167,13 +181,18 @@ test('a failed image index commit rolls back newly created image and preview fil
   assert.deepEqual(await fs.readFile(file), before);
   assert.deepEqual((await fs.readdir(root, { recursive: true })).sort(), beforeFiles);
   assert.equal(library.snapshot().assets.length, 0);
+  assert.deepEqual(await fs.readFile(source), PNG);
 });
 
-test('image duplication rebuilds a missing cached preview from its independent managed copy', async t => {
-  const { source, library } = await setup(t);
-  const original = (await library.importPaths([source], { mode: 'image' })).assets[0];
-  await fs.unlink(library.previewPath(original.id));
+test('a legacy image with a missing cached preview can still be copied and previewed independently', async t => {
+  const { source, root, library: initial } = await setup(t);
+  const original = await writeLegacyManagedLibrary(root, source, {
+    kind: 'image', previewPath: 'previews/legacy.png', previewOrigin: 'custom',
+  }, { categories: initial.snapshot().categories, taxonomyVersion: 2 });
+  const library = await Library.open(root);
+  await fs.unlink(path.join(root, original.previewPath));
   const copy = await library.duplicateAsset(original.id);
   assert.equal(copy.previewStatus, 'ready');
+  assert.equal(library.previewPath(copy.id), library.assetPath(copy.id));
   assert.deepEqual(await fs.readFile(library.previewPath(copy.id)), PNG);
 });

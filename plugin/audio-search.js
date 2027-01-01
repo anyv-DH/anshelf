@@ -13,9 +13,9 @@
     var categoryToggle = el('audio-category-toggle'), categoryList = el('audio-category-list'), categoryLabel = el('audio-category-label');
     var player = el('audio-preview'), transport = el('audio-transport'), trackLabel = el('audio-track'), time = el('audio-time');
     var playerToggle = el('audio-play-toggle'), seek = el('audio-seek');
-    var records = [], matches = [], page = 0, pageSize = 40, inserting = false;
+    var records = [], matches = [], page = 0, pageSize = 40, inserting = false, cancelInsert = null;
     var categories = new Map(), children = new Map(), expanded = new Set(), selectedCategory = 'all';
-    var activeTrack = null, playbackGeneration = 0;
+    var activeTrack = null, activeSource = null, playbackGeneration = 0, playbackCheck = null;
 
     function restoreHistory() {
         try {
@@ -81,15 +81,18 @@
     function stopDurationReads() {
         if (cancelDurationReads) { cancelDurationReads(); cancelDurationReads = null; }
     }
-    function readVisibleDurations() {
+    async function readVisibleDurations() {
         stopDurationReads();
         if (document.hidden) return;
         var pending = Array.from(lengthLabels.keys()).filter(function (id) { return !durations.has(id); });
         if (!pending.length) return;
-        var urls;
-        try { urls = queue.audioMetadataUrls(pending); } catch (error) { urls = new Map(); }
-        var readers = new Set();
-        cancelDurationReads = function () { readers.forEach(function (cancel) { cancel(); }); readers.clear(); };
+        var readers = new Set(), controller = new AbortController(), urls;
+        cancelDurationReads = function () {
+            controller.abort();
+            readers.forEach(function (cancel) { cancel(); }); readers.clear();
+        };
+        try { urls = await queue.audioMetadataUrls(pending, controller.signal); } catch (error) { urls = new Map(); }
+        if (controller.signal.aborted) return;
         function next() {
             while (pending.length) {
                 var id = pending.shift(), source = urls.get(id);
@@ -229,25 +232,39 @@
         updateTime();
     }
     function stopPlayback() {
-        playbackGeneration++; activeTrack = null;
+        cancelPlaybackCheck(); activeTrack = activeSource = null;
         player.pause(); player.removeAttribute('src'); player.load(); updatePlayer();
+    }
+    function cancelPlaybackCheck() {
+        playbackGeneration++;
+        if (playbackCheck) { playbackCheck.abort(); playbackCheck = null; }
     }
     function playbackFailed() {
         stopPlayback(); setMessage('无法试听此音频，请检查文件，或转成 WAV 后重试。', true);
     }
-    function listen(audio) {
+    async function listen(audio) {
+        cancelPlaybackCheck();
         if (activeTrack && activeTrack.id === audio.id && playing()) {
-            playbackGeneration++; player.pause(); updatePlayer(); return;
+            player.pause(); updatePlayer(); return;
         }
-        if (!activeTrack || activeTrack.id !== audio.id) {
-            var source;
-            try {
-                source = queue.audioMediaUrl(audio.id);
-                if (!/^file:\/\/\//i.test(source)) throw new Error('仅可试听本机素材库音频');
-            } catch (error) { setMessage(String(error.message || error), true); return; }
-            stopPlayback(); activeTrack = audio; player.src = source;
+        var sameTrack = activeTrack && activeTrack.id === audio.id;
+        if (!sameTrack) stopPlayback();
+        var generation = playbackGeneration, source;
+        playbackCheck = new AbortController();
+        try {
+            source = await queue.audioMediaUrl(audio.id, playbackCheck.signal);
+            if (generation !== playbackGeneration) return;
+            if (!/^file:\/\/\//i.test(source)) throw new Error('仅可试听本机素材库音频');
+        } catch (error) {
+            if (generation === playbackGeneration) {
+                stopPlayback(); setMessage(String(error.message || error), true);
+            }
+            return;
+        }
+        playbackCheck = null;
+        if (!sameTrack || source !== activeSource) {
+            activeTrack = audio; player.src = activeSource = source;
         } else if (player.ended) player.currentTime = 0;
-        var generation = ++playbackGeneration;
         setMessage('', false);
         try {
             var pending = player.play();
@@ -309,6 +326,7 @@
     }
     function load(showNotice) {
         try {
+            cancelPlaybackCheck();
             var catalog = queue.audioCatalog();
             durations.clear();
             buildCategories(catalog.categories);
@@ -333,25 +351,40 @@
             renderCategories(); filter(false);
         } catch (error) { setMessage('无法读取素材库：' + String(error.message || error), true); }
     }
-    function insert(audio) {
+    async function insert(audio) {
         if (inserting) return;
-        var request;
-        try { request = queue.audioInsertRequest(audio.id); }
-        catch (error) { setMessage(String(error.message || error), true); return; }
         var release = receiver && receiver.beginAudioInsert();
         if (!release) { setMessage('面板正在处理素材或尚未连接，请稍后再插入。', true); return; }
-        if (playing()) { playbackGeneration++; player.pause(); updatePlayer(); }
+        cancelPlaybackCheck();
+        if (playing()) { player.pause(); updatePlayer(); }
         inserting = true; setMessage('正在插入「' + audio.name + '」…', false); updateInsertControls();
-        var done = false, check, cancelRead;
-        try { check = queue.createAudioCheck(); request.audioCheck = check.id; } catch (error) {}
+        var request, trustedSourceURI, done = false, check, cancelRead;
+        var controller = new AbortController();
         function clearCheck() { if (check) { try { check.dispose(); } catch (error) {} } }
         function finish(text, error) {
             if (done) return;
             done = true; clearTimeout(timer); inserting = false;
+            cancelInsert = null; controller.abort();
             if (cancelRead) cancelRead();
             clearCheck(); release(); setMessage(text, error); updateInsertControls();
         }
+        cancelInsert = function () { finish('', false); };
         var timer = setTimeout(function () { finish('未收到 AN 回执，请先查看时间轴以免重复插入。', true); }, 20000);
+        try {
+            var documentId = await new Promise(function (resolve) {
+                api.evalScript('(function(){try{var d=fl.getDocumentDOM();return d?String(d.id):"null";}catch(e){return "null";}})();', resolve);
+            });
+            if (done) return;
+            request = await queue.audioInsertRequest(audio.id, controller.signal);
+            if (done) return;
+            trustedSourceURI = request.trustedSourceURI;
+            delete request.trustedSourceURI;
+            if (trustedSourceURI) {
+                if (!/^(0|[1-9][0-9]*)$/.test(documentId) || !Number.isSafeInteger(Number(documentId))) throw new Error('请先在 AN 中打开接收音频的文档');
+                request.targetDocumentId = Number(documentId);
+            }
+        } catch (error) { finish(String(error.message || error), true); return; }
+        try { check = queue.createAudioCheck(); request.audioCheck = check.id; } catch (error) {}
         function checkPrevious(receipt) {
             var media = new Audio();
             function unreadable() { finish('无法确认上一段音频已结束，请在所选图层选择或建立空白关键帧。', true); }
@@ -373,8 +406,16 @@
                 media.src = check.url(receipt.probeFormat);
             } catch (error) { unreadable(); }
         }
-        function send() {
-            var code = 'fl.runScript(' + JSON.stringify(script) + ',"AnShelfInsertAudio",' + JSON.stringify(JSON.stringify(request)) + ',' + JSON.stringify(rootURI) + ');';
+        async function send() {
+            if (trustedSourceURI && request.previousAudio) {
+                try {
+                    var refreshed = await queue.audioInsertRequest(audio.id, controller.signal);
+                    if (done) return;
+                    if (refreshed.hash !== request.hash || refreshed.trustedSourceURI !== trustedSourceURI) throw new Error('原文件已变更，请重新插入');
+                } catch (error) { finish(String(error.message || error), true); return; }
+            }
+            var trust = trustedSourceURI ? ',' + JSON.stringify(trustedSourceURI) : '';
+            var code = 'fl.runScript(' + JSON.stringify(script) + ',"AnShelfInsertAudio",' + JSON.stringify(JSON.stringify(request)) + ',' + JSON.stringify(rootURI) + trust + ');';
             try {
                 api.evalScript(code, function (response) {
                     if (done) { clearCheck(); return; }
@@ -409,7 +450,7 @@
         var extension = decodeURI(api.getSystemPath('extension').replace(/^file:\/\//, ''));
         if (extension.charAt(0) === '/' && /^[A-Za-z]:/.test(extension.substring(1))) extension = extension.substring(1);
         var bridge = nodeRequire(path.join(extension, 'queue.cjs'));
-        queue = new bridge.Queue(path.join(appData, 'AnShelf'));
+        queue = new bridge.Queue(path.join(appData, 'AnShelf'), { resolveLocation: true });
         script = bridge.localURI(path.join(extension, 'insert-whole.jsfl')); rootURI = bridge.localURI(queue.root);
         query.addEventListener('input', function () { filter(true); });
         refresh.addEventListener('click', function () { load(true); refreshContext(); });
@@ -435,6 +476,7 @@
             readVisibleDurations(); if (!document.hidden) refreshContext();
         });
         window.addEventListener('pagehide', function () {
+            if (cancelInsert) cancelInsert();
             stopPlayback(); stopDurationReads(); clearInterval(contextTimer); clearTimeout(frameRateTimer);
         });
         window.addEventListener('focus', refreshContext);

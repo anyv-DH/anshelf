@@ -6,27 +6,31 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHost } = require('../desktop/host.cjs');
 const { Library } = require('../core/library.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
-async function fixture(t) {
+async function fixture(t, { legacy = false } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-category-managed-repro-'));
   const source = path.join(base, '共享人物.fla');
   await fs.writeFile(source, 'shared-character-original');
   const opened = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); } });
-  t.after(async () => { await host.queue.idle(); await fs.rm(base, { recursive: true, force: true }); });
-  const asset = (await host.api.importPaths([source])).assets[0];
+  const root = path.join(base, 'library');
+  const managed = legacy ? await writeLegacyManagedLibrary(root, source) : null;
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); } });
+  t.after(async () => { host.close(); await host.queue.idle(); await fs.rm(base, { recursive: true, force: true }); });
+  const asset = managed ?? (await host.api.importPaths([source])).assets[0];
   await host.queue.idle();
   return { base, source, host, asset, opened };
 }
 
 test('current category-only undo preserves the moved managed path after adding to another category', async t => {
-  const { host, asset } = await fixture(t);
+  const { host, asset } = await fixture(t, { legacy: true });
   const first = await host.api.createCategory('第一部');
   const second = await host.api.createCategory('第二部');
   await host.api.assignCategory([asset.id], first.id);
   await host.api.addToCategory([asset.id], second.id);
   await host.api.openInAnimate(asset.id);
   const moved = host.library.getAsset(asset.id).managedPath;
+  assert.notEqual(moved, asset.managedPath);
   await host.api.undo();
   assert.equal(host.library.getAsset(asset.id).managedPath, moved);
   assert.deepEqual(host.library.getAsset(asset.id).categoryIds, [first.id]);
@@ -34,7 +38,7 @@ test('current category-only undo preserves the moved managed path after adding t
 });
 
 test('legacy full previous records must not revert a file path moved after a category edit', async t => {
-  const { host, asset } = await fixture(t);
+  const { host, asset } = await fixture(t, { legacy: true });
   const second = await host.api.createCategory('第二部');
   const before = host.library.getAsset(asset.id);
   await host.api.addToCategory([asset.id], second.id);
@@ -45,17 +49,19 @@ test('legacy full previous records must not revert a file path moved after a cat
   host.library = await Library.open(host.root);
   await host.library.reconcileManagedFile(asset.id, '共享人物.fla');
   const moved = host.library.getAsset(asset.id).managedPath;
+  assert.notEqual(moved, asset.managedPath);
   await host.library.undo();
   assert.equal(host.library.getAsset(asset.id).managedPath, moved, 'undoing a legacy category edit must keep the current file location');
   assert.equal(await fs.readFile(host.library.assetPath(asset.id), 'utf8'), 'shared-character-original');
 });
 
 test('remove, reimport and undo must not restore a second record sharing a movable managed file', async t => {
-  const { host, source, asset } = await fixture(t);
+  const { host, asset } = await fixture(t, { legacy: true });
   await host.api.removeAssets([asset.id]);
-  const fresh = (await host.api.importPaths([source])).assets[0];
-  await host.queue.idle();
-  assert.notEqual(fresh.id, asset.id);
+  // A v1 reimport could create a new record pointing to the same hash payload.
+  await host.library.change(state => {
+    state.assets.push({ ...asset, id: 'legacy-reimport', previewStatus: 'ready' });
+  }, false);
   await host.api.undo();
   // Reopening every restored record reproduces the original missing-file
   // failure; merging into the reimported record is also a valid safe outcome.
@@ -66,7 +72,7 @@ test('remove, reimport and undo must not restore a second record sharing a movab
 });
 
 test('legacy full undo restores user metadata while preserving the saved content hash and current preview', async t => {
-  const { host, asset } = await fixture(t);
+  const { host, asset } = await fixture(t, { legacy: true });
   const previous = host.library.getAsset(asset.id);
   await host.api.updateAsset(asset.id, { name: '临时名称', tags: ['临时标签'], favorite: true });
   const metadata = path.join(host.root, 'library.json');
@@ -103,7 +109,6 @@ test('restoring a deleted record merges metadata into the reimported record with
     const current = state.assets.find(item => item.id === fresh.id);
     current.categoryId = newCategory.id; current.categoryIds = [newCategory.id];
     current.tags = ['新标签']; current.likedAt = '2026-01-02T00:00:00.000Z';
-    current.sourcePaths.push(path.join(path.dirname(source), 'another-source.fla'));
   }, false);
   await host.api.openInAnimate(fresh.id);
   await host.library.setPreview(fresh.id, { previewPath: 'previews/newest.png', previewStatus: 'ready' });
@@ -112,7 +117,8 @@ test('restoring a deleted record merges metadata into the reimported record with
   const restored = host.library.snapshot().assets;
   assert.equal(restored.length, 1);
   assert.equal(restored[0].id, fresh.id);
-  assert.equal(restored[0].managedPath, beforeUndo.managedPath);
+  assert.equal(restored[0].linkedPath, beforeUndo.linkedPath);
+  assert.equal(restored[0].managedPath, null);
   assert.equal(restored[0].previewPath, beforeUndo.previewPath);
   assert.deepEqual(new Set(restored[0].categoryIds), new Set([oldCategory.id, newCategory.id]));
   assert.deepEqual(new Set(restored[0].tags), new Set(['旧标签', '新标签']));
@@ -148,7 +154,7 @@ test('deleted restore merges a shared path even after the current saved bytes ha
   await host.library.reconcileManagedFile(fresh.id);
   const saved = host.library.getAsset(fresh.id);
   assert.notEqual(saved.hash, asset.hash);
-  assert.equal(saved.managedPath, asset.managedPath);
+  assert.equal(saved.linkedPath, asset.linkedPath);
   await host.api.undo();
   assert.equal(host.library.snapshot().assets.length, 1);
   assert.equal(host.library.getAsset(fresh.id).hash, saved.hash);

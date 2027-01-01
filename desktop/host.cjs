@@ -6,13 +6,13 @@ const timers=require('node:timers');
 const nativeFs=process.versions.electron?require('original-fs').promises:fs;
 const {Library,AUDIO_EXTENSIONS,IMAGE_EXTENSIONS}=require('../core/library.cjs');
 const {assignmentCategoryScope}=require('../core/category-scope.cjs');
-const {Bridge,resolveManagedPath}=require('../core/bridge.cjs');
+const {Bridge,resolveManagedPath,resolveAssetPath}=require('../core/bridge.cjs');
 const {sha256}=require('../core/files.cjs');
 const {PreviewQueue}=require('../core/preview.cjs');
 const {createSync}=require('./host-sync.cjs');
 const {isWithin}=require(path.join(__dirname,'duplicate-file.cjs'));
 const {locateManagedFile,restoreManagedFileForRetry}=require('../core/managed-file-recovery.cjs');
-const {importedAsset,samePath}=require('../core/independent-copy.cjs');
+const {assetFile,samePath}=require('../core/independent-copy.cjs');
 const {documentImportOptions}=require('../core/document-import-options.cjs');
 const {isTheme}=require('./themes.cjs');
 const {prepareImageTransfer}=require('./image-transfer.cjs');
@@ -73,18 +73,22 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
   async function validatedAsset(id,animateFilename=null){
     let a=typeof id==='string'?library.getAsset(id):null;
     if(!a)throw new Error('请选择素材库中存在的素材');
-    if(a.kind!=='audio'&&a.kind!=='image'){
+    if(a.linkedPath){
+      const current=await library.reconcileManagedFile(id);
+      a=current.asset;
+      if(current.contentChanged && a.previewStatus==='pending') queue.add([a],true);
+    }else if(a.kind!=='audio'&&a.kind!=='image'){
       if(typeof a.managedPath!=='string'||path.extname(a.managedPath).toLowerCase()!=='.fla')throw new Error('只能使用受管理的 FLA 素材');
       const reconciled=await library.reconcileManagedFile(id,animateFilename);
       a=reconciled.asset;
       if(reconciled.contentChanged)queue.add([a],true);
     }
-    const file=resolveManagedPath(bridge.root,a.managedPath,'assets');
+    const file=resolveAssetPath(bridge.root,a);
     const extension=path.extname(file).toLowerCase();
     const extensions=a.kind==='audio'?AUDIO_EXTENSIONS:a.kind==='image'?IMAGE_EXTENSIONS:['.fla'];
     if(!extensions.includes(extension))throw new Error('受管理素材文件格式无效，FLA、音频或图片格式不匹配');
     if((a.kind==='audio'||a.kind==='image')&&extension!==a.extension)throw new Error(a.kind==='image'?'图片扩展名与记录不一致':'音频扩展名与记录不一致');
-    if(await sha256(file)!==a.hash)throw new Error('素材完整性校验失败，请重新导入');
+    if(!a.linkedPath&&await sha256(file)!==a.hash)throw new Error('素材完整性校验失败，请重新导入');
     return{a,file};
   }
   async function importPaths(paths,options={}){
@@ -92,7 +96,7 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
     if(options.groupByFolder!==undefined&&(typeof options.groupByFolder!=='boolean'||options.groupByFolder&&options.mode!=='image'))throw new Error('按文件夹分组仅支持图片导入，选项须为布尔值');
     // Explicitly selecting an already registered managed file must keep its
     // identity. The recursive importer still excludes the whole library root.
-    const knownAssets=library.snapshot().assets;
+    const knownAssets=library.state.assets.filter(a=>a.managedPath);
     for(const file of paths){
       const known=knownAssets.find(a=>samePath(path.resolve(library.root,a.managedPath),file));
       if(known)await validatedAsset(known.id);
@@ -119,27 +123,16 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
     if(!await isOriginalFile(file,{kind:'fla'}))throw new Error('请选择已保存、存在且不含链接的 FLA 文件路径');
     const canonical=await nativeFs.realpath(file);
     const canonicalRoot=await nativeFs.realpath(bridge.root);
-    if(isWithin(canonicalRoot,canonical)){
-      const existing=library.snapshot().assets.find(a=>path.relative(path.resolve(canonicalRoot,a.managedPath),canonical)==='');
-      if(!existing)throw new Error('该文件位于素材库内，但尚未登记，不能从插件重复导入');
+    const existing=library.state.assets.find(a=>samePath(assetFile(canonicalRoot,a),canonical));
+    if(existing){
+      if(existing.kind!=='fla')throw new Error('AN 当前文档只能是 FLA');
       const configured=await library.configureDocumentImport(existing.id,options);
       const reconciled=await library.reconcileManagedFile(existing.id);
-      if(reconciled.contentChanged||configured.previewChanged)queue.add([reconciled.asset],true);
-      return{assetId:existing.id,name:reconciled.asset.name,updated:reconciled.contentChanged||configured.previewChanged,duplicate:true};
+      const updated=reconciled.contentChanged||configured.previewChanged;
+      if(updated&&reconciled.asset.previewStatus==='pending')queue.add([reconciled.asset],true);
+      return{assetId:existing.id,name:reconciled.asset.name,updated,duplicate:true};
     }
-    // Re-adding an existing effect must not change it to ordinary or clear its categories.
-    const hash=await sha256(canonical);
-    const existing=importedAsset(library.snapshot().assets,library.root,canonical,hash,'fla');
-    if(existing){
-      const configured=await library.configureDocumentImport(existing.id,options);
-      if(configured.previewChanged)queue.add([configured.asset],true);
-      return library.change(state=>{
-        const asset=state.assets.find(a=>a.id===existing.id&&a.hash===hash);
-        if(!asset)throw new Error('素材库记录已变化，请重新加入当前文档');
-        if(!asset.sourcePaths.includes(canonical))asset.sourcePaths.push(canonical);
-        return{assetId:asset.id,name:asset.name,updated:configured.previewChanged,duplicate:true};
-      },false);
-    }
+    if(isWithin(canonicalRoot,canonical))throw new Error('该文件位于素材库内，但尚未登记，不能从插件重复导入');
     const result=await importPaths([canonical],{mode:'ordinary',preferExistingPreview:true,...options,categoryId:options?.categoryId||undefined});
     const asset=result.assets?.[0];
     if(!asset)throw new Error(result.failed?.[0]?.error||'当前文档未能加入素材库');
@@ -159,7 +152,7 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
     createSceneGroup:async(name,ids)=>library.createSceneGroup(name,ids),
     updateSceneGroup:async(id,patch)=>library.updateSceneGroup(id,patch),
     deleteSceneGroup:async(id)=>library.deleteSceneGroup(id),
-    retryPreview:async(id)=>{const a=library.getAsset(id);if(!a)throw new Error('素材不存在');if(a.kind==='audio'||a.kind==='image')throw new Error(a.kind==='image'?'图片直接使用原图预览，无需生成 FLA 预览':'音频不需要生成预览图');await restoreManagedFileForRetry(library.root,a);await library.reconcileManagedFile(id);await library.setPreview(id,{previewStatus:'pending',previewError:null});queue.add([library.getAsset(id)],true);return true;},
+    retryPreview:async(id)=>{const a=library.getAsset(id);if(!a)throw new Error('素材不存在');if(a.kind==='audio'||a.kind==='image')throw new Error(a.kind==='image'?'图片直接使用原图预览，无需生成 FLA 预览':'音频不需要生成预览图');if(!a.linkedPath)await restoreManagedFileForRetry(library.root,a);await library.reconcileManagedFile(id);await library.setPreview(id,{previewStatus:'pending',previewError:null});queue.add([library.getAsset(id)],true);return true;},
     replacePreview:async(id)=>{
       const a=typeof id==='string'?library.getAsset(id):null;
       if(!a)throw new Error('请选择素材库中存在的素材');
@@ -190,16 +183,14 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
     revealInFolder:async(id)=>{
       const a=typeof id==='string'?library.getAsset(id):null;
       if(!a)throw new Error('请选择素材库中存在的素材');
-      for(const source of a.sourcePaths){
-        if(await isOriginalFile(source,a)){await revealFile(source);return{location:'original'};}
-      }
-      let file;
-      try{
-        file=resolveManagedPath(bridge.root,a.managedPath,'assets');
-        const extensions=a.kind==='audio'?AUDIO_EXTENSIONS:a.kind==='image'?IMAGE_EXTENSIONS:['.fla'];
-        if(!extensions.includes(path.extname(file).toLowerCase()))throw new Error('受管理副本必须是 FLA、受支持音频或图片文件');
-      }catch(error){throw new Error('原始文件不可用，库中副本也无法定位：'+error.message);}
-      await revealFile(file);return{location:'managed',...(a.independentCopy?{independentCopy:true}:{})};
+      const file=!a.linkedPath && a.kind==='fla'
+        ? (await locateManagedFile(bridge.root,a)).file
+        : resolveAssetPath(bridge.root,a);
+      if(a.linkedPath && !await isOriginalFile(file,a))throw new Error('原文件路径已失效，请重新定位');
+      const extensions=a.kind==='audio'?AUDIO_EXTENSIONS:a.kind==='image'?IMAGE_EXTENSIONS:['.fla'];
+      if(!extensions.includes(path.extname(file).toLowerCase()))throw new Error('素材文件格式无效');
+      await revealFile(file);
+      return {location:a.linkedPath?'original':'managed',...(a.independentCopy?{independentCopy:true}:{})};
     },
     duplicateInFolder:async(id,options={})=>{
       const a=typeof id==='string'?library.getAsset(id):null;
@@ -218,7 +209,7 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
         }else categoryLabel='未分类';
         copyOptions.categoryId=categoryId;
       }
-      const managed=a.kind==='audio'||a.kind==='image'?resolveManagedPath(bridge.root,a.managedPath,'assets'):(await locateManagedFile(bridge.root,a)).file;
+      const managed=a.linkedPath||a.kind==='audio'||a.kind==='image'?resolveAssetPath(bridge.root,a):(await locateManagedFile(bridge.root,a)).file;
       const extension=path.extname(managed).toLowerCase();
       const extensions=a.kind==='audio'?AUDIO_EXTENSIONS:a.kind==='image'?IMAGE_EXTENSIONS:['.fla'];
       if(!extensions.includes(extension))throw new Error('受管理素材文件格式无效，FLA、音频或图片格式不匹配');
@@ -248,9 +239,20 @@ async function createHost({root,render,convertToPng,validateImage=async()=>true,
     },
     windowAction:async(action)=>{if(!['minimize','maximize','close'].includes(action))throw new Error('窗口操作无效');return windowAction(action);},
     status:async()=>bridge.status(),
-    demo:async()=>importPaths([demoPath],{preferExistingPreview:true}),compact,openPluginFolder
+    demo:async()=>{
+      const result=await library.loadExamples(demoPath);
+      queue.add(result.assets,true);
+      return result;
+    },compact,openPluginFolder
   };
   queue.add(library.snapshot().assets.filter(a=>a.kind!=='audio'&&a.kind!=='image'&&a.previewStatus==='pending'));
-  return{api,library,bridge,queue,root,importCurrentDocument,close:()=>{closed=true;if(cleanupTimer!==null)previewCleanupTimers.clearTimeout(cleanupTimer);cleanupTimer=null;}};
+  let checking;
+  function checkSources() {
+    if (!checking) checking = library.checkSources(() => closed).then(pending => {
+      if (!closed && pending.length) queue.add(pending, true);
+    }).finally(() => { checking = null; });
+    return checking;
+  }
+  return{api,library,bridge,queue,root,importCurrentDocument,checkSources,close:()=>{closed=true;if(cleanupTimer!==null)previewCleanupTimers.clearTimeout(cleanupTimer);cleanupTimer=null;}};
 }
 module.exports={createHost,animateFilename};

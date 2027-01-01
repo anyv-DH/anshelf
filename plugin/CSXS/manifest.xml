@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright (c) 2026 安屿动画. Licensed under Apache-2.0; see NOTICE. -->
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.anshelf.receiver" ExtensionBundleVersion="0.3.27" ExtensionBundleName="安安素材管理器">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.anshelf.receiver" ExtensionBundleVersion="0.4.0" ExtensionBundleName="安安素材管理器">
   <ExtensionList>
-    <Extension Id="com.anshelf.receiver.panel" Version="0.3.27" />
-    <Extension Id="com.anshelf.receiver.import-settings" Version="0.3.27" />
+    <Extension Id="com.anshelf.receiver.panel" Version="0.4.0" />
+    <Extension Id="com.anshelf.receiver.import-settings" Version="0.4.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList><Host Name="FLPR" Version="[23.0,24.9]" /></HostList>

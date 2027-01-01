@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Library, filterAssets, findSidecar, categoryDescendantIds, isLiked, LIKE_DURATION_MS } = require('../core/library.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
 test('preferred same-name previews replace an existing generated preview on reimport', async t => {
   const { sources, library } = await fixture(t);
@@ -36,7 +37,7 @@ async function fixture(t) {
   return { base, sources, root, library: await Library.open(root) };
 }
 
-test('recursively imports FLAs without changing originals and deduplicates bytes', async (t) => {
+test('recursively links distinct FLA paths without changing originals or copying payloads', async (t) => {
   const { sources, root, library } = await fixture(t);
   await fs.mkdir(path.join(sources, 'nested'));
   const first = path.join(sources, '剑.fla');
@@ -48,20 +49,28 @@ test('recursively imports FLAs without changing originals and deduplicates bytes
   await fs.writeFile(path.join(sources, 'ignored.txt'), 'not an asset');
   const before = await fs.stat(first);
   const result = await library.importPaths([sources]);
-  assert.equal(result.added, 2);
-  assert.equal(result.duplicates, 1);
+  assert.equal(result.added, 3);
+  assert.equal(result.duplicates, 0);
   assert.deepEqual(result.failed, []);
   const snapshot = library.snapshot();
-  assert.equal(snapshot.assets.length, 2);
+  assert.equal(snapshot.assets.length, 3);
   assert.deepEqual(snapshot.categories.filter(category => category.parentId === null).map(category => category.name), ['人物', '背景', '表情', '道具', '特效', '动物异兽', '音效', 'BGM']);
-  const deduplicated = snapshot.assets.find((a) => a.sourcePaths.length === 2);
-  assert.equal(deduplicated.hash.length, 64);
-  assert.equal(deduplicated.previewStatus, 'pending');
-  assert.equal(path.isAbsolute(deduplicated.managedPath), false);
-  assert.equal(await fs.readFile(library.assetPath(deduplicated.id), 'utf8'), 'weapon-a');
+  const byPath = new Map(snapshot.assets.map(asset => [asset.linkedPath, asset]));
+  for (const [file, bytes] of [[first, 'weapon-a'], [second, 'weapon-b'], [third, 'weapon-a']]) {
+    const canonical = await fs.realpath(file);
+    const asset = byPath.get(canonical);
+    assert.match(asset.hash, /^[a-f0-9]{64}$/);
+    assert.deepEqual(asset.sourcePaths, [canonical]);
+    assert.equal(asset.managedPath, null);
+    assert.equal(asset.previewStatus, 'pending');
+    assert.equal(library.assetPath(asset.id), canonical);
+    assert.equal(await fs.readFile(canonical, 'utf8'), bytes);
+  }
+  assert.equal(byPath.get(await fs.realpath(first)).hash, byPath.get(await fs.realpath(third)).hash);
+  assert.deepEqual(await fs.readdir(path.join(root, 'assets')), []);
   assert.equal(await fs.readFile(first, 'utf8'), 'weapon-a');
   assert.equal((await fs.stat(first)).mtimeMs, before.mtimeMs);
-  assert.equal((await Library.open(root)).snapshot().assets.length, 2);
+  assert.equal((await Library.open(root)).snapshot().assets.length, 3);
   snapshot.assets[0].tags.push('tampered');
   assert.deepEqual(library.snapshot().assets[0].tags, []);
 });
@@ -167,9 +176,10 @@ test('shared assignments validate batches, remove a single link, deduplicate add
 });
 
 test('legacy single-category records and undo remain compatible with multiple assignments', async t => {
-  const { sources, root, library } = await fixture(t);
+  const { sources, root, library: initial } = await fixture(t);
   const source = path.join(sources, 'legacy.fla'); await fs.writeFile(source, 'legacy');
-  const asset = (await library.importPaths([source])).assets[0];
+  const asset = await writeLegacyManagedLibrary(root, source, {}, { categories: initial.snapshot().categories, taxonomyVersion: 2 });
+  const library = await Library.open(root);
   const first = await library.createCategory('旧分类'); await library.assignCategory([asset.id], first.id);
   const second = await library.createCategory('旧分类二'); await library.assignCategory([asset.id], second.id);
   const file = path.join(root, 'library.json'); const legacy = JSON.parse(await fs.readFile(file, 'utf8'));
@@ -250,7 +260,7 @@ test('concurrent metadata operations persist without losing updates', async (t) 
   assert.equal((await fs.readdir(root)).some((f) => f.endsWith('.tmp')), false);
 });
 
-test('a duplicate imported from another location can supply a missing preview', async (t) => {
+test('a same-byte import at a different path uses its own sidecar preview', async (t) => {
   const { sources, root, library } = await fixture(t);
   const original = path.join(sources, 'first.fla');
   const second = path.join(sources, 'second.fla');
@@ -260,11 +270,14 @@ test('a duplicate imported from another location can supply a missing preview', 
   const initial = (await library.importPaths([original])).assets[0];
   assert.equal(initial.previewStatus, 'pending');
   const duplicate = await library.importPaths([second]);
-  assert.equal(duplicate.added, 0);
-  assert.equal(duplicate.duplicates, 1);
-  assert.equal(duplicate.assets[0].id, initial.id);
+  assert.equal(duplicate.added, 1);
+  assert.equal(duplicate.duplicates, 0);
+  assert.notEqual(duplicate.assets[0].id, initial.id);
   assert.equal(duplicate.assets[0].previewStatus, 'ready');
-  assert.deepEqual((await Library.open(root)).getAsset(initial.id).sourcePaths, [original, second]);
+  const reopened = await Library.open(root);
+  assert.equal(reopened.getAsset(initial.id).previewStatus, 'pending');
+  assert.deepEqual(reopened.getAsset(initial.id).sourcePaths, [original]);
+  assert.deepEqual(reopened.getAsset(duplicate.assets[0].id).sourcePaths, [second]);
 });
 
 test('invalid batch assignment rolls back completely and the queue remains usable', async (t) => {
@@ -281,9 +294,10 @@ test('invalid batch assignment rolls back completely and the queue remains usabl
 });
 
 test('invalid or escaping persisted metadata is rejected without overwriting it', async (t) => {
-  const { root, sources, library } = await fixture(t);
-  await fs.writeFile(path.join(sources, 'a.fla'), 'a');
-  await library.importPaths([sources]);
+  const { root, sources } = await fixture(t);
+  const source = path.join(sources, 'a.fla');
+  await fs.writeFile(source, 'a');
+  await writeLegacyManagedLibrary(root, source);
   const metadata = path.join(root, 'library.json');
   const state = JSON.parse(await fs.readFile(metadata, 'utf8'));
   state.assets[0].managedPath = '../originals/a.fla';
@@ -381,9 +395,13 @@ test('deleting a category promotes children, resolves sibling names, and undo su
 });
 
 test('flat version-one libraries and their old undo records reopen as root categories', async (t) => {
-  const { sources, root, library } = await fixture(t);
-  await fs.writeFile(path.join(sources, 'legacy.fla'), 'legacy');
-  const asset = (await library.importPaths([sources])).assets[0];
+  const { sources, root, library: initial } = await fixture(t);
+  const source = path.join(sources, 'legacy.fla');
+  await fs.writeFile(source, 'legacy');
+  const asset = await writeLegacyManagedLibrary(root, source, {}, {
+    categories: initial.snapshot().categories, taxonomyVersion: 2,
+  });
+  const library = await Library.open(root);
   const category = await library.createCategory('旧分类');
   await library.assignCategory([asset.id], category.id);
   await library.deleteCategory(category.id);
@@ -489,13 +507,10 @@ test('like toggles, unlikes and their undo persist without altering favorite sta
 });
 
 test('legacy assets expose unliked defaults and like expiry filters combine with descendants and favorites', async (t) => {
-  const { root, sources, library } = await fixture(t);
-  await fs.writeFile(path.join(sources, 'legacy.fla'), 'legacy');
-  const asset = (await library.importPaths([sources])).assets[0];
-  const metadata = path.join(root, 'library.json');
-  const legacy = JSON.parse(await fs.readFile(metadata, 'utf8'));
-  delete legacy.assets[0].likedAt;
-  await fs.writeFile(metadata, JSON.stringify(legacy));
+  const { root, sources } = await fixture(t);
+  const source = path.join(sources, 'legacy.fla');
+  await fs.writeFile(source, 'legacy');
+  const asset = await writeLegacyManagedLibrary(root, source, { likedAt: undefined });
   const reopened = await Library.open(root);
   assert.equal(reopened.snapshot().assets[0].liked, false);
   assert.equal(reopened.getAsset(asset.id).likedAt, null);

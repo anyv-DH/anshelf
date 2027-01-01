@@ -26,7 +26,7 @@ export function mountWatchedFolders({ document, api, closeDialog, icon, escapeHt
     handle(action, target) {
       if (action === 'watch-folders') {
         closeDialog();
-        content.innerHTML = `<div class="dialog-heading"><div><div class="eyebrow">自动导入</div><h2 id="dialog-title">监控文件夹</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭">${icon('close', 18)}</button></div><p class="dialog-copy">把下载好的素材放进选定目录。管理器运行时会自动接收已经写入完成的文件；关闭期间新增的素材会在下次启动时补收。</p><p class="dialog-copy">仅检查此目录里的 FLA、图片和音频，不包括子文件夹。新素材进入未分类，原文件留在原处。</p><ul id="watched-folder-list" class="watched-folder-list"></ul><p id="watched-folder-status" role="status"></p><div class="dialog-actions"><button class="button secondary" data-action="watched-list">刷新状态</button><button class="button primary" data-action="watched-add">选取文件夹</button></div>`;
+        content.innerHTML = `<div class="dialog-heading"><div><h2 id="dialog-title">监控文件夹</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭">${icon('close', 18)}</button></div><p class="dialog-copy">把下载好的素材放进选定目录。管理器运行时会自动接收已经写入完成的文件；关闭期间新增的素材会在下次启动时补收。</p><p class="dialog-copy">仅检查此目录里的 FLA、图片和音频，不包括子文件夹。新素材进入未分类，只记录原文件路径。</p><ul id="watched-folder-list" class="watched-folder-list"></ul><p id="watched-folder-status" role="status"></p><div class="dialog-actions"><button class="button secondary" data-action="watched-list">刷新状态</button><button class="button primary" data-action="watched-add">选取文件夹</button></div>`;
         dialog.showModal();
         void request('list');
         return true;

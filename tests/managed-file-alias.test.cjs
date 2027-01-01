@@ -5,14 +5,16 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { Library } = require('../core/library.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
 async function fixture(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-managed-alias-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'Weapon.fla');
   await fs.writeFile(source, 'original-weapon');
-  const library = await Library.open(path.join(base, 'library'));
-  const asset = (await library.importPaths([source])).assets[0];
+  const root = path.join(base, 'library');
+  const asset = await writeLegacyManagedLibrary(root, source);
+  const library = await Library.open(root);
   await library.reconcileManagedFile(asset.id, 'Weapon.fla');
   return { library, asset, file: library.assetPath(asset.id) };
 }

@@ -9,8 +9,8 @@ export const THEMES = Object.freeze([
 ].map(theme => Object.freeze(theme)));
 
 const LAYOUTS = Object.freeze([
-  { id: 'modern', label: '新版 · 素材优先', description: '大预览、紧凑工具栏，常用操作更顺手' },
-  { id: 'classic', label: '经典版', description: '沿用熟悉的页面布局与操作位置' },
+  { id: 'modern', label: '新版', description: '顶部分类导航' },
+  { id: 'classic', label: '经典版', description: '左侧分类导航' },
 ]);
 export const PREVIEW_BACKGROUNDS = Object.freeze([
   { id: 'checker', label: '透明网格', description: '查看透明区域' },
@@ -64,30 +64,30 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
   };
   const button = (className, text) => { const element = node('button', className, text); element.type = 'button'; return element; };
   const dialog = node('dialog', 'appearance-dialog'); dialog.id = 'appearance-dialog';
-  dialog.setAttribute('aria-labelledby', 'appearance-title'); dialog.setAttribute('aria-describedby', 'appearance-description');
+  dialog.setAttribute('aria-labelledby', 'appearance-title');
   const header = node('div', 'appearance-heading');
   const heading = node('div', 'appearance-heading-copy');
   const title = node('h2', '', '外观设置'); title.id = 'appearance-title';
-  const description = node('p', '', '选择你顺手的布局和配色，更改即时生效。'); description.id = 'appearance-description';
-  heading.append(title, description);
+  heading.append(title);
   const closeButton = button('icon-button appearance-close', '×'); closeButton.dataset.appearanceClose = 'close'; closeButton.setAttribute('aria-label', '关闭外观设置');
   header.append(heading, closeButton);
 
-  function section(label, hint, className) {
+  function section(label, className) {
     const group = node('fieldset', 'appearance-section');
-    group.append(node('legend', '', label), node('p', 'appearance-section-hint', hint));
+    group.append(node('legend', '', label));
     const options = node('div', className); group.append(options); dialog.append(group);
     return options;
   }
   function optionCopy(label, description) {
     const copy = node('span', 'appearance-option-copy');
-    copy.append(node('strong', '', label), node('small', '', description));
+    copy.title = description;
+    copy.append(node('strong', '', label));
     return copy;
   }
   function mark() { const check = node('span', 'appearance-check', '✓'); check.setAttribute('aria-hidden', 'true'); return check; }
 
   dialog.append(header);
-  const layoutOptions = section('页面布局', '随时切换，保留当前分类、搜索和素材选择。', 'appearance-layouts');
+  const layoutOptions = section('页面布局', 'appearance-layouts');
   const layoutButtons = LAYOUTS.map(layout => {
     const choice = button('appearance-option appearance-layout'); choice.dataset.appearanceLayout = layout.id;
     const preview = node('span', 'appearance-layout-picture'); preview.dataset.layoutPreview = layout.id; preview.setAttribute('aria-hidden', 'true');
@@ -98,7 +98,7 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
     choice.addEventListener('click', () => apply('layout', layout.id));
     return choice;
   });
-  const themeOptions = section('界面配色', '布局和配色可以自由搭配。', 'appearance-themes');
+  const themeOptions = section('界面配色', 'appearance-themes');
   const themeButtons = THEMES.map(theme => {
     const choice = button('appearance-option appearance-theme'); choice.dataset.appearanceTheme = theme.id;
     const swatch = node('span', 'appearance-swatch'); swatch.setAttribute('aria-hidden', 'true');
@@ -107,7 +107,7 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
     choice.addEventListener('click', () => apply('theme', theme.id));
     return choice;
   });
-  const panelOptions = section('AN 插件配色', '仅应用到 Animate 的素材面板和导入设置。', 'appearance-layouts');
+  const panelOptions = section('AN 插件配色', 'appearance-layouts');
   const panelButtons = AN_PANEL_PALETTES.map(palette => {
     const choice = button('appearance-option appearance-layout');
     choice.dataset.appearanceAnPanelPalette = palette.id;
@@ -115,7 +115,7 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
     choice.addEventListener('click', () => apply('anPanelPalette', palette.id));
     return choice;
   });
-  const backgroundOptions = section('素材预览背景', '同时用于素材卡片和放大预览，选择会自动记住。', 'appearance-preview-backgrounds');
+  const backgroundOptions = section('素材预览背景', 'appearance-preview-backgrounds');
   const backgroundButtons = PREVIEW_BACKGROUNDS.map(background => {
     const choice = button('appearance-option appearance-preview-background'); choice.dataset.appearancePreviewBackground = background.id;
     const swatch = node('span', 'appearance-background-swatch'); swatch.setAttribute('aria-hidden', 'true');
@@ -126,7 +126,7 @@ export function mountAppearance({ document, preferences, onChange = () => {}, on
   const footer = node('div', 'appearance-footer');
   const skinButton = button('button secondary appearance-skin', '更换底图'); skinButton.dataset.appearanceSkin = 'open';
   const doneButton = button('button primary', '完成'); doneButton.dataset.appearanceClose = 'done';
-  footer.append(skinButton, node('p', '', '选择后立即生效'), doneButton); dialog.append(footer); document.body.append(dialog);
+  footer.append(skinButton, doneButton); dialog.append(footer); document.body.append(dialog);
   let trigger = null, disposed = false;
 
   function updateChoices() {

@@ -31,6 +31,32 @@ function resolveManagedPath(root, value, folder) {
   return canonical;
 }
 
+// Only a registered external path can bypass library containment. Never resolve
+// a missing link through a different source or treat it as a managed relative path.
+function assertLinkedPath(root, asset) {
+  const file = asset.linkedPath;
+  if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0')
+    || file.split(/[\\/]/).includes('..') || file.startsWith('\\\\') || file.startsWith('//')
+    || (process.platform === 'win32' && (!/^[a-z]:[\\/]/i.test(file) || file.slice(2).includes(':')))
+    || asset.managedPath != null || !asset.sourcePaths?.includes(file)
+    || inside(path.resolve(root), file)) throw new Error('原文件路径无效或指向素材库内部');
+  const extension = path.extname(file).toLowerCase();
+  const allowed = asset.kind === 'audio' ? ['.mp3', '.wav', '.ogg', '.flac']
+    : asset.kind === 'image' ? ['.png', '.jpg', '.jpeg', '.webp', '.gif'] : ['.fla'];
+  if (!allowed.includes(extension) || extension !== asset.extension) throw new Error('原文件类型与素材记录不匹配');
+}
+
+function resolveAssetPath(root, asset) {
+  if (asset.linkedPath == null) return resolveManagedPath(root, asset.managedPath, 'assets');
+  assertLinkedPath(root, asset);
+  const file = asset.linkedPath;
+  rejectLinks(file);
+  if (!fs.existsSync(file) || !fs.lstatSync(file).isFile()) throw new Error('原文件已失效，请在「工具 → 存储管理」重新定位');
+  const canonical = fs.realpathSync(file);
+  if (inside(fs.realpathSync(root), canonical) || path.relative(canonical, file)) throw new Error('原文件路径已更改，请重新定位');
+  return canonical;
+}
+
 function atomicWrite(file, value) {
   rejectLinks(file);
   const temporary = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
@@ -75,7 +101,7 @@ class Bridge {
     if (!asset || typeof asset !== 'object' || typeof asset.hash !== 'string' || !/^[a-f0-9]{64}$/.test(asset.hash)) throw new Error('无效的素材 SHA256 hash');
     if (typeof asset.id !== 'string' || !/^[\w-]{1,128}$/.test(asset.id)) throw new Error('无效的素材 ID');
     if (typeof asset.name !== 'string' || !asset.name.trim() || asset.name.length > 256) throw new Error('无效的素材名称');
-    const sourcePath = resolveManagedPath(this.root, asset.managedPath, 'assets');
+    const sourcePath = resolveAssetPath(this.root, asset);
     const image = asset.kind === 'image';
     if (!(image ? ['.png', '.jpg', '.jpeg'] : ['.fla']).includes(path.extname(sourcePath).toLowerCase())) throw new Error('只能发送 FLA 或已转换的图片素材');
     const previewPath = asset.previewPath ? resolveManagedPath(this.root, asset.previewPath, 'previews') : null;
@@ -84,6 +110,12 @@ class Bridge {
       asset: { id: asset.id, hash: asset.hash, name: asset.name.trim(), sourcePath, previewPath }
     };
     const receiver = this.status();
+    if (asset.linkedPath) {
+      if (receiver.connected && receiver.heartbeat.capabilities?.linkedSource !== 1) {
+        throw new Error('请在工具中更新 AN 面板，并关闭后重新打开面板以使用原文件');
+      }
+      request.asset.linked = true;
+    }
     if (image) {
       if (stageTarget !== null) throw new Error('图片请使用导入 AN 或文件拖拽');
       if (!receiver.connected) throw new Error('AN 面板未连接或未就绪，请打开 AN 接收面板');
@@ -131,4 +163,4 @@ class Bridge {
   }
 }
 
-module.exports = { Bridge, atomicWrite, resolveManagedPath, HEARTBEAT_MAX_AGE };
+module.exports = { Bridge, atomicWrite, resolveManagedPath, resolveAssetPath, assertLinkedPath, HEARTBEAT_MAX_AGE };

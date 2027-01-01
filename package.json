@@ -1,6 +1,6 @@
 {
   "name": "anshelf",
-  "version": "0.3.27",
+  "version": "0.4.0",
   "description": "安安素材管理器 — Adobe Animate 本地素材库",
   "private": true,
   "type": "module",
@@ -48,6 +48,10 @@
     ],
     "asar": true,
     "extraResources": [
+      {
+        "from": "desktop/Invoke-AnShelf.ps1",
+        "to": "Agent/Invoke-AnShelf.ps1"
+      },
       {
         "from": "plugin",
         "to": "AnimatePlugin"

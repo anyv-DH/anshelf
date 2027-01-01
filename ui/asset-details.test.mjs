@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderAssetDetails } from './asset-details.mjs';
+import { previewDialog } from './render.js';
 
 const asset = { id: 'asset-1', name: '角色', originalName: '角色.fla', assetType: 'ordinary', extension: '.fla', tags: ['都市'], categoryId: 'people', categoryIds: ['people', 'project'], width: 1920, height: 1080, frames: 1, previewStatus: 'ready', previewUrl: 'asset-preview://example' };
 const categories = [
@@ -27,6 +28,27 @@ test('preview details contain editable fields and multi-category actions without
   assert.match(markup, /1 帧/);
   assert.match(markup, /FLA/);
   assert.doesNotMatch(markup, /<img|data-preview-viewport|data-action="(?:send|replace-preview|retry|open-animate)"/);
+});
+
+test('linked FLA actions explain which file opens, and legacy actions keep their meaning', () => {
+  const linked = { ...asset, linkedPath: 'D:\\素材\\角色.fla', managedPath: null };
+  const markup = previewDialog(linked);
+  assert.match(markup, /data-action="open-animate"[^>]*title="[^"]*保存[^"]*原文件[^"]*"[^>]*>[\s\S]*?用 AN 打开原文件/);
+  assert.match(markup, /data-action="reveal-file"[^>]*title="[^"]*同一份原文件/);
+  assert.match(markup, /D:\\素材\\角色\.fla/);
+  assert.match(markup, /保存会写入原文件/);
+  const legacy = previewDialog(asset);
+  assert.match(legacy, /用 AN 打开/);
+  assert.doesNotMatch(legacy, /用 AN 打开原文件|保存会写入原文件/);
+});
+
+test('the inspector offers to relink a missing original while keeping its editable details', () => {
+  const missing = { ...asset, linkedPath: 'D:\\素材\\角色.fla', managedPath: null, sourceMissing: true };
+  const markup = renderAssetDetails(missing, { categories });
+  assert.match(markup, /原文件失效/);
+  assert.match(markup, /data-action="relink-source" data-id="asset-1"[^>]*>[\s\S]*?重新定位/);
+  assert.match(markup, /id="asset-name"/);
+  assert.doesNotMatch(renderAssetDetails({ ...missing, sourceMissing: false }), /data-action="relink-source"/);
 });
 
 test('category choices respect media scope, inherited scope, project sharing and unknown-scope rejection', () => {

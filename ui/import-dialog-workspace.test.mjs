@@ -33,6 +33,17 @@ function fixture({ names, remainder, failed = [], mode = 'effect' }) {
   return { controller, state, content, dialog, nodes, errors, submissions, names, documentListeners };
 }
 
+test('the import launcher and confirmation explain that imported originals stay linked', async () => {
+  const ui = fixture({ names: ['背景.png'], mode: 'image' });
+  await ui.controller.open('image');
+  assert.match(ui.content.markup, /记录原文件路径，不会复制素材文件/);
+  assert.doesNotMatch(ui.content.markup, /可一次选择多个素材|查找文件夹中的素材/);
+  await ui.controller.acceptSelection(selection(ui.names));
+  assert.match(ui.content.markup, /记录原文件路径，不会复制素材文件/);
+  assert.doesNotMatch(ui.content.markup, /图片按原尺寸保存/);
+  ui.controller.dispose();
+});
+
 test('failed effects keep their effect mode, chosen destination and current preview settings', async () => {
   const ui = fixture({ names: ['done.fla', 'retry.fla', 'music.wav'], remainder: ['retry.fla', 'music.wav'], failed: [{ file: 'retry.fla', error: '占用' }] });
   await ui.controller.acceptSelection(selection(ui.names));

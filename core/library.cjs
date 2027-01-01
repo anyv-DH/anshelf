@@ -7,11 +7,11 @@ const { insidePath, atomicJson, sha256, findSidecar, copySidecar, scanFla } = re
 const { PREVIEW_RESOLUTIONS, normalizePreviewResolution } = require('./preview-resolution.cjs');
 const { normalizeCategoryScopes, validateCategoryScopes, resolveCategoryScope, assertCategoryMoveScope, assignmentCategoryScope } = require('./category-scope.cjs');
 const { locateManagedFile } = require('./managed-file-recovery.cjs');
-const { resolveManagedPath } = require('./bridge.cjs');
-const { copyName, importedAsset, samePath } = require('./independent-copy.cjs');
+const { resolveManagedPath, resolveAssetPath, assertLinkedPath } = require('./bridge.cjs');
+const { copyName, assetFile, pathKey, samePath } = require('./independent-copy.cjs');
 const { documentImportOptions } = require('./document-import-options.cjs');
 const { copyCustomPreview, checkImage } = require('./custom-preview.cjs');
-const { retireReplacedPreviews, retireUnusedPreview, validateRetiredPreviews, nextPreviewCleanupAt, cleanRetiredPreviews } = require('./preview-cache.cjs');
+const { rejectLinks, retireReplacedPreviews, retireUnusedPreview, validateRetiredPreviews, nextPreviewCleanupAt, cleanRetiredPreviews } = require('./preview-cache.cjs');
 const { validateTaxonomy, ensureTaxonomy, assertCategoryEditable } = require('./library-taxonomy.cjs');
 const sceneGroups = require('./scene-groups.cjs');
 const folderImageGroups = require('./folder-image-groups.cjs');
@@ -41,6 +41,24 @@ function checkAssetCategory(state, asset, id) {
 function isLiked(asset, now = Date.now()) {
   const likedAt = typeof asset?.likedAt === 'string' ? Date.parse(asset.likedAt) : NaN;
   return Number.isFinite(likedAt) && likedAt <= now && now - likedAt < LIKE_DURATION_MS;
+}
+
+function sourceStamp(stat) {
+  return [stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+}
+
+function updateLinkedContent(asset, hash) {
+  delete asset.sourceMissing;
+  if (asset.hash === hash) return;
+  asset.hash = hash;
+  asset.previewRevision = randomUUID();
+  if (asset.kind !== 'fla' || ['custom','sidecar'].includes(asset.previewOrigin)) return;
+  Object.assign(asset, {
+    previewPath: null, previewPosterPath: null, previewStatus: 'pending', previewError: null,
+    previewOrigin: null, previewFormat: null, previewAnimated: false, previewWarning: null,
+    previewFrameCount: null, previewDurationMs: null, width: null, height: null, frames: null,
+    frameRate: null, scene: null, frame: null
+  });
 }
 
 function assetSnapshot(asset, now = Date.now()) {
@@ -144,7 +162,7 @@ function restoreAssetMetadata(asset, previous) {
 function mergeRestoredAsset(existing, restored) {
   setAssetCategories(existing, [...assetCategoryIds(existing), ...assetCategoryIds(restored)]);
   existing.tags = [...new Set([...(existing.tags || []), ...(restored.tags || [])])];
-  existing.sourcePaths = [...new Set([...(existing.sourcePaths || []), ...(restored.sourcePaths || [])])];
+  if (!existing.linkedPath) existing.sourcePaths = [...new Set([...(existing.sourcePaths || []), ...(restored.sourcePaths || [])])];
   existing.favorite = Boolean(existing.favorite || restored.favorite);
   const times = [existing.likedAt, restored.likedAt].filter(value => typeof value === 'string'
     && Number.isFinite(Date.parse(value)) && Date.parse(value) <= Date.now());
@@ -169,7 +187,7 @@ function remapMergedAssetHistory(history, oldId, currentId) {
 }
 
 function validateState(state, root) {
-  if (state.version !== 1 || !Array.isArray(state.assets) || !Array.isArray(state.categories) || !Array.isArray(state.history)) {
+  if (![1, 2].includes(state.version) || !Array.isArray(state.assets) || !Array.isArray(state.categories) || !Array.isArray(state.history)) {
     throw new Error('素材库元数据格式无效，请先备份并检查 library.json');
   }
   validateRetiredPreviews(state, root);
@@ -177,7 +195,8 @@ function validateState(state, root) {
   for (const asset of state.assets) {
     if (!asset || typeof asset.id !== 'string' || !/^[a-f0-9]{64}$/.test(asset.hash)
       || !Array.isArray(asset.sourcePaths) || !Array.isArray(asset.tags)) throw new Error('素材记录格式无效');
-    insidePath(root, asset.managedPath);
+    if (asset.linkedPath != null) assertLinkedPath(root, asset);
+    else insidePath(root, asset.managedPath);
     if (asset.previewPath) insidePath(root, asset.previewPath);
     if (asset.previewPosterPath) insidePath(root, asset.previewPosterPath);
     if (asset.kind != null && !['fla', 'audio', 'image'].includes(asset.kind)) throw new Error('无效的素材类型');
@@ -222,7 +241,7 @@ class Library {
       state = JSON.parse(await fs.readFile(path.join(absolute, 'library.json'), 'utf8'));
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      state = { version: 1, assets: [], categories: [], history: [] };
+      state = { version: 2, assets: [], categories: [], history: [] };
       fresh = true;
     }
     validateState(state, absolute);
@@ -256,10 +275,65 @@ class Library {
   }
 
   assetPath(id) {
-    return insidePath(this.root, findAsset(this.state, id).managedPath);
+    const asset = findAsset(this.state, id);
+    return asset.linkedPath ? resolveAssetPath(this.root, asset) : insidePath(this.root, asset.managedPath);
+  }
+
+  async checkSources(shouldStop = () => false) {
+    const updates = new Map();
+    for (const asset of this.state.assets) {
+      if (shouldStop()) return [];
+      if (!asset.linkedPath) continue;
+      try {
+        const stat = await fs.lstat(asset.linkedPath);
+        if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('原文件已失效');
+        const stamp = sourceStamp(stat);
+        if (asset.sourceStamp === stamp && !asset.sourceMissing) continue;
+        const file = resolveAssetPath(this.root, asset);
+        const hash = await sha256(file);
+        if (sourceStamp(await fs.lstat(file)) === stamp) updates.set(asset.id, { asset, stamp, hash });
+      } catch {
+        if (!asset.sourceMissing) updates.set(asset.id, { asset, missing:true });
+      }
+    }
+    if (!updates.size || shouldStop()) return [];
+    return this.change(state => {
+      const pending = [];
+      for (const asset of state.assets) {
+        const update = updates.get(asset.id);
+        if (!update || asset.linkedPath !== update.asset.linkedPath || asset.hash !== update.asset.hash) continue;
+        if (update.missing) {
+          asset.sourceMissing = true;
+          continue;
+        }
+        updateLinkedContent(asset, update.hash);
+        asset.sourceStamp = update.stamp;
+        if (asset.previewStatus === 'pending') pending.push(asset);
+      }
+      return pending;
+    }, false);
   }
 
   async reconcileManagedFile(id, filename = null) {
+    const original = findAsset(this.state, id);
+    if (original.linkedPath) {
+      const file = resolveAssetPath(this.root, original);
+      const stamp = sourceStamp(await fs.lstat(file));
+      const diskHash = await sha256(file);
+      if (stamp !== sourceStamp(await fs.lstat(file))) throw new Error('文件正在保存，请稍后重试');
+      const current = findAsset(this.state, id);
+      if (current.linkedPath !== file) throw new Error('原文件关联已变更，请重试');
+      const contentChanged = current.hash !== diskHash;
+      if (contentChanged || current.sourceMissing) {
+        await this.change(state => {
+          const asset = findAsset(state, id);
+          if (asset.linkedPath !== file || asset.hash !== current.hash) throw new Error('素材已更改，请重试');
+          updateLinkedContent(asset, diskHash);
+          asset.sourceStamp = stamp;
+        }, false);
+      }
+      return { asset: this.getAsset(id), contentChanged, pathChanged: false, recovered: false, diskHash };
+    }
     let moved = null;
     let duplicatePath = null;
     let result;
@@ -335,7 +409,8 @@ class Library {
 
   previewPath(id) {
     const asset = findAsset(this.state, id);
-    return asset.previewPath ? insidePath(this.root, asset.previewPath) : null;
+    if (asset.kind === 'image' && !asset.previewPath) return resolveAssetPath(this.root, asset);
+    return asset.previewPath ? resolveManagedPath(this.root, asset.previewPath, 'previews') : null;
   }
 
   change(operation, undoable = true, { previewRestore = false } = {}) {
@@ -349,6 +424,8 @@ class Library {
         || JSON.stringify(next.retiredPreviews) !== JSON.stringify(this.state.retiredPreviews)
         || JSON.stringify(next.previewHistory) !== JSON.stringify(this.state.previewHistory)) {
         if (undoable && changes.length) next.history = [...next.history.slice(-49), changes];
+        if (next.assets.some(asset => asset.linkedPath)) next.version = 2;
+        validateState(next, this.root);
         await atomicJson(path.join(this.root, 'library.json'), next);
         this.state = next;
         this.revision++;
@@ -406,6 +483,47 @@ class Library {
     return this.change(state => cleanRetiredPreviews(state, this.root, now), false);
   }
 
+  // Bundled examples only exist inside the executable. Give their editable
+  // documents a stable location across portable restarts and program updates.
+  async loadExamples(directory) {
+    const created = [];
+    try {
+      return await this.change(async state => {
+        const result = { added:0, duplicates:0, failed:[], assets:[] };
+        const folder = path.join(this.root, 'assets');
+        await rejectLinks(folder);
+        for (const filename of await fs.readdir(directory)) {
+          if (path.extname(filename).toLowerCase() !== '.fla') continue;
+          if (state.assets.some(asset => asset.exampleName === filename)) {
+            result.duplicates++;
+            continue;
+          }
+          const id = randomUUID();
+          const managedPath = path.join('assets', id, filename);
+          const target = insidePath(this.root, managedPath);
+          await fs.mkdir(path.dirname(target));
+          created.push(target);
+          const data = await fs.readFile(path.join(directory, filename));
+          await fs.writeFile(target, data, { flag:'wx' });
+          const asset = { id, name:path.parse(filename).name, originalName:filename, exampleName:filename,
+            kind:'fla', extension:'.fla', assetType:'ordinary', sourcePaths:[], managedPath,
+            hash:await sha256(target), independentCopy:true, previewStatus:'pending', previewPath:null,
+            tags:[], categoryIds:[], categoryId:null, favorite:false, createdAt:new Date().toISOString() };
+          state.assets.push(asset);
+          result.assets.push(assetSnapshot(asset));
+          result.added++;
+        }
+        return result;
+      }, false);
+    } catch (error) {
+      for (const file of created) {
+        await fs.rm(file, {force:true}).catch(() => {});
+        await fs.rmdir(path.dirname(file)).catch(() => {});
+      }
+      throw error;
+    }
+  }
+
   async duplicateAsset(id, options = undefined) {
     const createdFiles = [];
     let directory;
@@ -418,7 +536,7 @@ class Library {
         const categoryId = hasCategory ? options.categoryId : undefined;
         if (hasCategory && categoryId !== null) checkAssetCategory(state, original, categoryId);
         const copyCategoryIds = hasCategory ? (categoryId === null ? [] : [categoryId]) : assetCategoryIds(original);
-        const source = resolveManagedPath(this.root, original.managedPath, 'assets');
+        const source = resolveAssetPath(this.root, original);
         const extension = path.extname(source).toLowerCase();
         const validExtension = original.kind === 'audio' ? AUDIO_EXTENSIONS.includes(extension)
           : original.kind === 'image' ? IMAGE_EXTENSIONS.includes(extension) : extension === '.fla';
@@ -440,6 +558,11 @@ class Library {
           independentCopy: true, sourcePaths: [], managedPath: relative, hash,
           categoryId: copyCategoryIds[0] || null, categoryIds: copyCategoryIds,
           favorite: false, likedAt: null, createdAt: new Date().toISOString(), previewRevision: randomUUID() };
+        delete copy.linkedPath;
+        delete copy.exampleName;
+        delete copy.sourceStamp;
+        delete copy.pendingCleanup;
+        delete copy.sourceMissing;
         if (copy.kind !== 'audio') {
           let reusable = original.previewStatus === 'ready' && !!original.previewPath;
           // Rendered previews may be overwritten on the original's next save.
@@ -461,14 +584,10 @@ class Library {
             }
           }
           if (!reusable && copy.kind === 'image') {
-            const targetRelative = 'previews/' + copyId + '-image-' + copy.previewRevision + extension;
-            const target = insidePath(this.root, targetRelative);
             await checkImage(destination);
-            await fs.copyFile(destination, target, constants.COPYFILE_EXCL);
-            createdFiles.push(target);
-            Object.assign(copy, { previewPath: targetRelative, previewPosterPath: null,
-              previewStatus: 'ready', previewError: null, previewOrigin: 'custom',
-              previewFormat: extension.slice(1), previewAnimated: extension === '.gif', previewWarning: null });
+            Object.assign(copy, { previewPath: null, previewPosterPath: null, previewStatus: 'ready',
+              previewError: null, previewOrigin: 'source', previewFormat: extension.slice(1),
+              previewAnimated: extension === '.gif', previewWarning: null });
             reusable = true;
           }
           if (!reusable) Object.assign(copy, { previewPath: null, previewPosterPath: null,
@@ -516,7 +635,7 @@ class Library {
 
   async importPaths(paths, { preferExistingPreview = true, mode = 'ordinary', previewResolution = null, categoryId = undefined, groupByFolder = false, onlyNew = false } = {}) {
     if (typeof groupByFolder !== 'boolean' || (groupByFolder && mode !== 'image')) throw new Error('按文件夹分组仅支持图片导入，选项须为布尔值');
-    const createdImageFiles = [];
+    const createdPreviews = [];
     try {
       return await this.change(async (state) => {
       if (!['ordinary', 'effect', 'audio', 'image'].includes(mode)) throw new Error('导入类型无效');
@@ -539,104 +658,90 @@ class Library {
       const changed = new Map();
       const imageFolders = new Map();
       const fail = (filename, error) => result.failed.push({ path: filename, error: error.message || String(error) });
-      const visit = async (source) => {
-        const key = process.platform === 'win32' ? source.toLowerCase() : source;
+      const byFile = new Map(state.assets.filter(a => a.kind === kind).map(a => [pathKey(assetFile(this.root, a)), a]));
+      const visit = async filename => {
+        const source = await fs.realpath(filename);
+        const key = pathKey(source);
         if (visited.has(key)) return;
         visited.add(key);
+        const known = byFile.get(key);
+        const extension = path.extname(source).toLowerCase();
+        if (known?.managedPath) resolveManagedPath(this.root, known.managedPath, 'assets');
+        else {
+          const candidate = { linkedPath: source, sourcePaths: [source], extension, kind };
+          resolveAssetPath(this.root, candidate);
+        }
+        if (kind === 'image') await checkImage(source);
+        const stamp = sourceStamp(await fs.lstat(source));
+        const hash = await sha256(source);
+        if (stamp !== sourceStamp(await fs.lstat(source))) throw new Error('文件正在保存，请稍后导入');
+        if (known && onlyNew) {
+          if (known.linkedPath && (known.hash !== hash || known.sourceMissing)) {
+            updateLinkedContent(known, hash);
+            known.sourceStamp = stamp;
+            changed.set(known.id, known);
+          }
+          result.duplicates++;
+          return;
+        }
         const imageFolder = groupByFolder ? await folderImageGroups.sourceFolder(source, imageFolders) : null;
         const sidecar = kind === 'fla' && preferExistingPreview
           ? await findSidecar(source, mode === 'effect' ? ['.gif', '.png', '.jpg', '.jpeg', '.webp'] : undefined) : null;
         if (sidecar && (await fs.stat(sidecar)).size > 50 * 1024 * 1024) throw new Error('预览图不能超过 50 MB');
-        const temporary = path.join(this.root, 'assets', `${randomUUID()}.tmp`);
-        let managedCreated = null;
-        let imagePreviewCreated = null;
-        try {
-          if (kind === 'image') await checkImage(source);
-          await fs.copyFile(source, temporary);
-          const hash = await sha256(temporary);
-          let asset = importedAsset(state.assets, this.root, source, hash, kind);
-          if (asset && onlyNew) { result.duplicates++; return; }
-          const isNew = !asset;
-          if (!asset) {
-            const originalName = path.basename(source);
-            asset = { id: randomUUID(), hash, name: path.parse(source).name, originalName,
-              kind, assetType: assetMode, extension: path.extname(source).toLowerCase(), previewResolution: kind === 'fla' ? resolution : null,
-              sourcePaths: [], managedPath: `assets/${hash}${path.extname(source).toLowerCase()}`, previewPath: null,
-              previewStatus: kind === 'audio' ? 'none' : kind === 'image' ? 'ready' : 'pending', previewError: null, categoryId: categoryId ?? null, categoryIds: categoryId ? [categoryId] : [], tags: [], favorite: false, likedAt: null,
-              createdAt: new Date().toISOString(), width: null, height: null, frames: null, previewOrigin: null, previewFormat: null };
-            const managed = insidePath(this.root, asset.managedPath);
-            if (kind === 'image') {
-              try {
-                await fs.copyFile(temporary, managed, constants.COPYFILE_EXCL);
-                managedCreated = managed;
-                createdImageFiles.push(managed);
-              } catch (error) {
-                if (error.code !== 'EEXIST') throw error;
-                if (await sha256(managed) !== hash) throw new Error('素材库同名文件内容不一致，请先检查素材库');
-              }
-            } else {
-              await fs.rename(temporary, managed);
-              managedCreated = managed;
-            }
-            if (kind === 'image') {
-              const revision = randomUUID();
-              asset.previewPath = `previews/${hash}-image-${revision}${asset.extension}`;
-              asset.previewOrigin = 'custom';
-              asset.previewRevision = revision;
-              asset.previewFormat = asset.extension.slice(1);
-              asset.previewAnimated = asset.extension === '.gif';
-              imagePreviewCreated = insidePath(this.root, asset.previewPath);
-              await fs.copyFile(managed, imagePreviewCreated, constants.COPYFILE_EXCL);
-              createdImageFiles.push(imagePreviewCreated);
-            }
-          }
-          const typeChanged = kind === 'fla' && asset.assetType !== mode;
-          if (typeChanged && categoryId === undefined) for (const id of assetCategoryIds(asset)) checkAssetCategory(state, { assetType: mode }, id);
-          if (typeChanged) asset.assetType = mode;
-          const resolutionChanged = kind === 'fla' && (asset.previewResolution ?? null) !== resolution;
-          if (kind === 'fla') asset.previewResolution = resolution;
-          // A later import may provide a same-stem preview for an existing
-          // rendered asset. Prefer that explicit user preview whenever the
-          // option is enabled, including duplicate-byte imports.
-          if (sidecar) {
-            const revision = randomUUID();
-            const relative = `previews/${hash}-sidecar-${revision}${path.extname(sidecar).toLowerCase()}`;
-            await copySidecar(sidecar, insidePath(this.root, relative));
-            Object.assign(asset, { previewPath: relative, previewPosterPath: null, previewStatus: 'ready', previewError: null, previewOrigin: 'sidecar', previewRevision: revision,
-              previewFormat: path.extname(sidecar).slice(1).toLowerCase(), previewAnimated: path.extname(sidecar).toLowerCase() === '.gif', previewWarning: null,
-              previewFrameCount: null, previewDurationMs: null, frameRate: null, scene: null, frame: null, width: null, height: null, frames: null });
-          } else if (kind === 'fla' && (!preferExistingPreview || typeChanged
-            || (resolutionChanged && asset.previewOrigin !== 'sidecar'))) {
-            Object.assign(asset, { previewPath: null, previewStatus: 'pending', previewError: null, previewOrigin: null,
-              previewPosterPath: null, previewFormat: null, previewAnimated: false, previewWarning: null, previewRevision: randomUUID(),
-              previewFrameCount: null, previewDurationMs: null, frameRate: null, scene: null, frame: null, width: null, height: null, frames: null });
-          }
-          asset.previewAnimated ??= false;
-          if (!samePath(path.resolve(this.root, asset.managedPath), source) && !asset.sourcePaths.includes(source)) asset.sourcePaths.push(source);
-          // Assign only successfully imported assets. An omitted destination
-          // preserves the classification of an existing duplicate.
-          if (categoryId !== undefined) setAssetCategories(asset, categoryId ? [categoryId] : []);
-          if (isNew) {
-            state.assets.push(asset);
-            result.added++;
-          } else result.duplicates++;
-          changed.set(asset.id, asset);
-          if (imageFolder) imageFolder.ids.add(asset.id);
-        } catch (error) {
-          // The index commit is atomic, so remove any bytes created before a
-          // per-file failure is reported to the batch caller.
-          if (imagePreviewCreated) await fs.rm(imagePreviewCreated, { force: true }).catch(() => {});
-          if (managedCreated) await fs.rm(managedCreated, { force: true }).catch(() => {});
-          throw error;
-        } finally {
-          await fs.rm(temporary, { force: true });
+        const isNew = !known;
+        const originalName = path.basename(source);
+        const asset = known ? clone(known) : {
+          id: randomUUID(), hash, name: path.parse(source).name, originalName, kind,
+          assetType: assetMode, extension, previewResolution: kind === 'fla' ? resolution : null,
+          linkedPath: source, sourcePaths: [source], managedPath: null, previewPath: null,
+          previewStatus: kind === 'audio' ? 'none' : kind === 'image' ? 'ready' : 'pending',
+          previewError: null, categoryId: categoryId ?? null, categoryIds: [], tags: [], favorite: false,
+          likedAt: null, createdAt: new Date().toISOString(), width: null, height: null, frames: null,
+          previewOrigin: kind === 'image' ? 'source' : null, previewFormat: kind === 'image' ? extension.slice(1) : null,
+          previewAnimated: kind === 'image' && extension === '.gif'
+        };
+        if (asset.linkedPath) {
+          updateLinkedContent(asset, hash);
+          asset.sourceStamp = stamp;
         }
+        const typeChanged = kind === 'fla' && asset.assetType !== mode;
+        if (typeChanged && categoryId === undefined) for (const id of assetCategoryIds(asset)) checkAssetCategory(state, { assetType: mode }, id);
+        if (typeChanged) asset.assetType = mode;
+        const resolutionChanged = kind === 'fla' && (asset.previewResolution ?? null) !== resolution;
+        if (kind === 'fla') asset.previewResolution = resolution;
+        // A later import may provide a same-stem preview for an existing
+        // rendered asset. Prefer that explicit user preview whenever the
+        // option is enabled, including duplicate-byte imports.
+        if (sidecar) {
+          const revision = randomUUID();
+          const relative = `previews/${hash}-sidecar-${revision}${path.extname(sidecar).toLowerCase()}`;
+          await copySidecar(sidecar, insidePath(this.root, relative));
+          createdPreviews.push(insidePath(this.root, relative));
+          Object.assign(asset, { previewPath: relative, previewPosterPath: null, previewStatus: 'ready', previewError: null, previewOrigin: 'sidecar', previewRevision: revision,
+            previewFormat: path.extname(sidecar).slice(1).toLowerCase(), previewAnimated: path.extname(sidecar).toLowerCase() === '.gif', previewWarning: null,
+            previewFrameCount: null, previewDurationMs: null, frameRate: null, scene: null, frame: null, width: null, height: null, frames: null });
+        } else if (kind === 'fla' && (!preferExistingPreview || typeChanged
+          || (resolutionChanged && asset.previewOrigin !== 'sidecar'))) {
+          Object.assign(asset, { previewPath: null, previewStatus: 'pending', previewError: null, previewOrigin: null,
+            previewPosterPath: null, previewFormat: null, previewAnimated: false, previewWarning: null, previewRevision: randomUUID(),
+            previewFrameCount: null, previewDurationMs: null, frameRate: null, scene: null, frame: null, width: null, height: null, frames: null });
+        }
+        asset.previewAnimated ??= false;
+        if (categoryId !== undefined) setAssetCategories(asset, categoryId ? [categoryId] : []);
+        if (isNew) {
+          state.assets.push(asset);
+          byFile.set(key, asset);
+          result.added++;
+        } else {
+          Object.assign(known, asset);
+          result.duplicates++;
+        }
+        changed.set(asset.id, asset);
+        if (imageFolder) imageFolder.ids.add(asset.id);
       };
       for (const filename of paths) {
-        const registered = state.assets.find(asset => (asset.kind || 'fla') === kind && samePath(path.resolve(this.root, asset.managedPath), filename));
-        if (registered) {
-          // Only an explicitly selected registered file may bypass the library
-          // exclusion. Folders and unregistered files inside it remain ignored.
+        const registered = byFile.get(pathKey(filename));
+        if (registered?.managedPath) {
           try { await visit(resolveManagedPath(this.root, registered.managedPath, 'assets')); }
           catch (error) { fail(filename, error); }
         } else await scanFla(filename, visit, fail, this.root, kind === 'audio' ? AUDIO_EXTENSIONS : kind === 'image' ? IMAGE_EXTENSIONS : ['.fla']);
@@ -646,7 +751,7 @@ class Library {
       return result;
       }, false);
     } catch (error) {
-      for (const file of createdImageFiles) await fs.rm(file, { force: true }).catch(() => {});
+      for (const file of createdPreviews) await fs.rm(file, { force: true }).catch(() => {});
       throw error;
     }
   }
@@ -877,13 +982,10 @@ class Library {
           if (change.collection === 'assets' && index >= 0) restoreAssetMetadata(items[index], change.before);
           else if (change.collection === 'assets') {
             const restored = change.before;
-            const storagePath = value => {
-              const absolute = path.resolve(this.root, value);
-              return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-            };
             const existing = items.find(item => (item.kind || 'fla') === (restored.kind || 'fla')
-              && ((!item.independentCopy && !restored.independentCopy && item.hash === restored.hash)
-                || storagePath(item.managedPath) === storagePath(restored.managedPath)));
+              && (samePath(assetFile(this.root, item), assetFile(this.root, restored))
+                || (!item.linkedPath && !restored.linkedPath && !item.independentCopy
+                  && !restored.independentCopy && item.hash === restored.hash)));
             if (existing) {
               mergeRestoredAsset(existing, restored);
               remapMergedAssetHistory([...state.history, changes], change.id, existing.id);
@@ -916,4 +1018,4 @@ function filterAssets(assets, { query = '', categoryId, categories, favorites = 
   return filtered;
 }
 
-module.exports = { Library, filterAssets, findSidecar, categoryDescendantIds, assetCategoryIds, isLiked, LIKE_DURATION_MS, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, normalizePreviewResolution, PREVIEW_RESOLUTIONS };
+module.exports = { Library, sourceStamp, filterAssets, findSidecar, categoryDescendantIds, assetCategoryIds, isLiked, LIKE_DURATION_MS, AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, normalizePreviewResolution, PREVIEW_RESOLUTIONS };

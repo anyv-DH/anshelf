@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { Queue } = require('../plugin/queue.cjs');
 const jsfl = fs.readFileSync(path.join(__dirname, '../plugin/insert-whole.jsfl'), 'utf8');
 
-test('CEP audio listing is local and insertion revalidates the selected managed WAV or MP3', t => {
+test('CEP audio listing is local and insertion revalidates the selected managed WAV or MP3', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anshelf-cep-audio-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'assets'));
@@ -34,27 +34,27 @@ test('CEP audio listing is local and insertion revalidates the selected managed 
   assert.deepEqual(visible.map(x => x.id), ['voice', 'music']);
   assert.deepEqual(visible[0], { id: 'voice', name: '对白', originalName: '对白 01.wav', tags: ['角色'], extension: '.wav', insertable: true, categoryIds: ['dialogue', 'shared'] });
   assert.equal(visible[1].insertable, false);
-  assert.match(queue.audioInsertRequest('voice').sourceURI, /\/assets\/a{64}\.wav$/);
+  assert.match((await queue.audioInsertRequest('voice')).sourceURI, /\/assets\/a{64}\.wav$/);
   const ogg = path.join(root, 'assets', 'music.ogg');
   fs.writeFileSync(ogg, 'encoded sound');
-  assert.equal(require('node:url').fileURLToPath(queue.audioMediaUrl('music')), ogg);
+  assert.equal(require('node:url').fileURLToPath(await queue.audioMediaUrl('music')), ogg);
   fs.unlinkSync(ogg);
-  assert.throws(() => queue.audioMediaUrl('music'), /缺失/);
-  assert.deepEqual([...queue.audioMetadataUrls(['voice', 'music', 'outside', 'picture', 'voice'])], [['voice', queue.audioMediaUrl('voice')]]);
-  assert.throws(() => queue.audioMetadataUrls(Array(41).fill('voice')), /数量/);
-  assert.throws(() => queue.audioMediaUrl('outside'), /音频/);
-  assert.throws(() => queue.audioInsertRequest('music'), /WAV|MP3/);
+  await assert.rejects(queue.audioMediaUrl('music'), /缺失/);
+  assert.deepEqual([...await queue.audioMetadataUrls(['voice', 'music', 'outside', 'picture', 'voice'])], [['voice', await queue.audioMediaUrl('voice')]]);
+  await assert.rejects(queue.audioMetadataUrls(Array(41).fill('voice')), /数量/);
+  await assert.rejects(queue.audioMediaUrl('outside'), /音频/);
+  await assert.rejects(queue.audioInsertRequest('music'), /WAV|MP3/);
   fs.writeFileSync(index, JSON.stringify({ assets, categories: categories.map(c => c.id === 'dialogue' ? { ...c, name: '新对白分类' } : c) }));
   assert.equal(queue.audioCatalog().categories[1].name, '新对白分类');
-  assert.throws(() => queue.audioInsertRequest('../outside.wav'), /音频/);
+  await assert.rejects(queue.audioInsertRequest('../outside.wav'), /音频/);
   fs.writeFileSync(index, JSON.stringify({ assets: assets.slice(1) }));
-  assert.throws(() => queue.audioInsertRequest('voice'), /音频/);
-  assert.throws(() => queue.audioMediaUrl('voice'), /音频/);
+  await assert.rejects(queue.audioInsertRequest('voice'), /音频/);
+  await assert.rejects(queue.audioMediaUrl('voice'), /音频/);
 });
 
-function animate(frameIndex, { missing = false, rejectSync = false, locked = false, layerType = 'normal', tweenType = 'none' } = {}) {
+function animate(frameIndex, { missing = false, rejectSync = false, locked = false, layerType = 'normal', tweenType = 'none', linkedURI } = {}) {
   const root = 'file:///C|/Test/AnShelf';
-  const sourceURI = root + '/assets/' + 'a'.repeat(64) + '.wav';
+  const sourceURI = linkedURI || root + '/assets/' + 'a'.repeat(64) + '.wav';
   const original = { name: '画面', layerType, locked, frames: Array.from({ length: 8 }, () => ({ startFrame: 0, elements: ['drawing'], tweenType, soundName: '', soundLibraryItem: null })) };
   original.frames[7].startFrame = 7;
   const layers = [{ name: '别的图层', frames: [] }, original], folders = new Set();
@@ -96,8 +96,26 @@ function animate(frameIndex, { missing = false, rejectSync = false, locked = fal
     remove: uri => staged.delete(uri),
   } });
   vm.runInContext(jsfl, ctx);
-  return { timeline, original, library, staged, sourceURI, insert: (uri = sourceURI, extra) => JSON.parse(ctx.AnShelfInsertAudio(JSON.stringify({ sourceURI: uri, name: '对白', ...extra }), root)), imports: () => imported, keyframes: () => keyframes };
+  return { timeline, original, library, staged, sourceURI, insert: (uri = sourceURI, extra, trustedURI) => JSON.parse(ctx.AnShelfInsertAudio(JSON.stringify({ sourceURI: uri, name: '对白', ...extra }), root, trustedURI)), imports: () => imported, keyframes: () => keyframes };
 }
+
+test('JSFL only imports linked audio with separate URI trust and reuses the verified content', () => {
+  const linkedURI = 'file:///D|/recordings/%E5%AF%B9%E7%99%BD%20%23.wav';
+  const audio = { id: 'voice', hash: 'b'.repeat(64), linked: true, targetDocumentId: 4 };
+  const view = animate(0, { linkedURI });
+  assert.equal(view.insert(linkedURI, { ...audio, trustedSourceURI: linkedURI }).ok, false);
+  assert.equal(view.insert(linkedURI, audio, linkedURI + '.wav').ok, false);
+  assert.match(view.insert(linkedURI, { ...audio, targetDocumentId: 17 }, linkedURI).error, /文档.*切换/);
+  assert.equal(view.imports(), 0);
+  const inserted = view.insert(linkedURI, audio, linkedURI);
+  assert.equal(inserted.ok, true, inserted.error);
+  assert.equal(view.original.frames[0].soundSync, 'stream');
+  assert.equal(view.original.frames[0].soundLibraryItem.source, linkedURI);
+  view.timeline.currentFrame = 7;
+  assert.equal(view.insert(linkedURI, audio, linkedURI).ok, true);
+  assert.equal(view.imports(), 1);
+  assert.equal(view.staged.size, 0);
+});
 
 test('audio stays on the selected layer at the playhead and preserves the drawing', () => {
   for (const index of [0, 5, 7]) {
@@ -265,7 +283,7 @@ test('Animate sees manager imports, categories and later renames without a secon
   const catalog = queue.audioCatalog();
   assert.deepEqual(catalog.assets.map(audio => [audio.id, audio.categoryIds]), [[imported.id, [lead.id]]]);
   assert.equal(catalog.categories.find(category => category.id === lead.id).parentId, dialogue.id);
-  assert.deepEqual(fs.readFileSync(require('node:url').fileURLToPath(queue.audioMediaUrl(imported.id))), samples);
+  assert.equal(require('node:url').fileURLToPath(await queue.audioMediaUrl(imported.id)), source);
   await library.renameCategory(dialogue.id, '录制对白');
   assert.equal(queue.audioCatalog().categories.find(category => category.id === dialogue.id).name, '录制对白');
   assert.deepEqual(fs.readFileSync(source), samples);

@@ -566,3 +566,15 @@ dialog { max-width: calc(100vw - 35px); max-height: calc(100vh - 60px); }
 .watched-folder-list li { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .watched-folder-list p, #watched-folder-status { margin: 6px 0; color: var(--muted); font-size: 12px; }
 .watched-folder-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+
+
+.agent-panel .dialog-copy { margin: 12px 0; font-size: 13px; }
+.agent-state, .agent-prompt-label, .agent-directory strong { font-size: 12px; font-weight: 650; }
+.agent-state { margin: 0 0 14px; color: var(--muted); }
+.agent-prompt-label { display: block; margin-bottom: 6px; }
+#agent-prompt { width: 100%; min-height: 104px; max-height: 180px; resize: vertical; box-sizing: border-box; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; font-size: 12px; line-height: 1.6; }
+.agent-directory { margin-top: 12px; }
+.agent-directory p, .agent-help, [data-agent-message] { margin: 5px 0; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.agent-help { margin: 12px 0; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-panel .dialog-actions { margin-top: 12px; }

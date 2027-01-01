@@ -50,7 +50,7 @@ test('receiver heartbeat advertises stage-drop capability and the current numeri
   const f = fixture(t);
   f.queue.heartbeat(false, 42);
   const status = f.queue.read('status.json');
-  assert.deepEqual(status.capabilities, { stageDrop: 1, directSource: 1, imageImport: 1 });
+  assert.deepEqual(status.capabilities, { stageDrop: 1, directSource: 1, imageImport: 1, linkedSource: 1 });
   assert.equal(status.documentId, 42);
   f.queue.heartbeat(true, null);
   assert.equal(f.queue.read('status.json').documentId, null);

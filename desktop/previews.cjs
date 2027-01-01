@@ -4,7 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { insidePath } = require('../core/files.cjs');
-const { resolveManagedPath } = require('../core/bridge.cjs');
+const { resolveAssetPath } = require('../core/bridge.cjs');
 const { normalizePreviewResolution, previewSide } = require('../core/preview-resolution.cjs');
 
 const jobs = new Map();
@@ -68,7 +68,7 @@ function createRenderer(root) {
     if (typeof asset.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(asset.id)) throw new Error('素材标识无效');
     const previewResolution = normalizePreviewResolution(asset.previewResolution);
     const maxSide = previewSide(previewResolution);
-    const source = resolveManagedPath(root, asset.managedPath, 'assets');
+    const source = resolveAssetPath(root, asset);
     const stat = await fs.stat(source);
     if (stat.size > 128 * 1024 * 1024) throw new Error('素材超过 128MB，使用同名预览图或拆分后导入');
     const requested = asset.assetType === 'effect';

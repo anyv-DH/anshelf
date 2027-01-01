@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createHost } = require('../desktop/host.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 async function fixture(t, extra = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-media-host-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
@@ -28,17 +29,22 @@ test('audio picker forwards mode, skips preview work and provides only local med
   await assert.rejects(host.api.openInAnimate(audio.id), /FLA|音频/);
 });
 test('audio reveal and drag validate known IDs, extension and byte hash', async t => {
-  const { host, source, revealed } = await fixture(t);
-  await host.api.importPaths([source], { mode: 'audio' });
-  const audio = host.library.snapshot().assets[0];
-  assert.deepEqual(await host.api.revealInFolder(audio.id), { location: 'original' });
-  assert.deepEqual(revealed, [source]);
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-managed-audio-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const source = path.join(base, '声音.wav');
+  await fs.writeFile(source, 'audio-bytes');
+  const root = path.join(base, 'library'), revealed = [];
+  const audio = await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), revealFile: async file => revealed.push(file) });
+  assert.deepEqual(await host.api.revealInFolder(audio.id), { location: 'managed' });
+  assert.deepEqual(revealed, [host.library.assetPath(audio.id)]);
   const descriptor = await host.api.prepareDrag(audio.id);
   assert.equal(descriptor.kind, 'audio'); assert.equal(descriptor.file, host.library.assetPath(audio.id));
   assert.equal((await host.api.snapshot()).bridge.pending, null);
   for (const id of [source, null, [], {}, 'missing']) await assert.rejects(host.api.prepareDrag(id), /素材/);
   await fs.writeFile(descriptor.file, 'changed');
   await assert.rejects(host.api.prepareDrag(audio.id), /校验|完整/);
+  assert.equal(await fs.readFile(source, 'utf8'), 'audio-bytes');
 });
 test('FLA never creates a native file drag or a pending transfer', async t => {
   const { host, fla } = await fixture(t);

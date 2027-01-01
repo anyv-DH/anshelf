@@ -14,8 +14,7 @@ import { categoryBrowser, categoryTrail, favoriteCategoryGroups, favoriteCategor
 import { filterSceneAssets, collapseSceneGroups, sceneGroupCard } from './scene-groups.mjs';
 
 export const filename = assetFilename;
-const origin = asset => asset.previewOrigin === 'custom' ? '自定义预览图' : ['existing', 'sidecar', 'external'].includes(asset.previewOrigin) ? '同名预览图' : '自动预览';
-const previewReplacement = asset => `<div class="preview-replacement"><div class="preview-replacement-actions"><button class="text-button" data-action="replace-preview" data-id="${e(asset.id)}" title="选择本地图片，更换这份素材的预览图">${icon('refresh', 14)}更换预览图</button><button class="text-button" data-action="retry" data-id="${e(asset.id)}" title="从当前素材文件重新生成预览">${icon('refresh', 14)}重新生成预览</button>${Number(asset.previewUndoUntil) > Date.now() ? `<button class="text-button" data-action="restore-preview" data-id="${e(asset.id)}" title="恢复这次更换前的预览图">${icon('undo', 14)}撤回预览更换</button>` : ''}</div><p>48 小时内可撤回。旧预览缓存保留两天，到期后在软件运行时自动清理；原图片文件不受影响。</p></div>`;
+const previewReplacement = asset => `<div class="preview-replacement"><div class="preview-replacement-actions"><button class="text-button" data-action="replace-preview" data-id="${e(asset.id)}" title="48 小时内可撤回。旧预览缓存保留两天，到期后在软件运行时自动清理。">${icon('image', 14)}更换预览图</button><button class="text-button" data-action="retry" data-id="${e(asset.id)}" title="从当前素材文件重新生成预览"${asset.sourceMissing ? ' disabled' : ''}>${icon('refresh', 14)}重新生成预览</button>${Number(asset.previewUndoUntil) > Date.now() ? `<button class="text-button" data-action="restore-preview" data-id="${e(asset.id)}" title="恢复这次更换前的预览图">${icon('undo', 14)}撤回预览更换</button>` : ''}</div></div>`;
 const format = asset => (asset.extension || '.fla').slice(1).toUpperCase();
 const audioArt = () => `<div class="audio-art" aria-hidden="true"><span class="audio-disc">${icon('music', 28)}</span><span class="audio-wave">${Array.from({ length: 19 }, (_, index) => `<i style="--bar-height:${12 + ((index * 17 + 11) % 34)}px"></i>`).join('')}</span></div>`;
 const audioButton = asset => `<button class="card-action audio-play" data-action="play-audio" data-id="${e(asset.id)}" aria-label="试听${e(filename(asset))}">${icon('play', 13)}<span>试听</span></button>`;
@@ -30,7 +29,32 @@ export const categoryOptions = (categories, selected = '', exclude = new Set()) 
 export function previewDialog(asset, snapshot = {}) {
   const isAudio = assetMode(asset) === 'audio';
   const isImage = asset.kind === 'image' || asset.assetType === 'image';
-  return `<div class="dialog-heading"><div><div class="eyebrow">${isAudio ? 'AUDIO' : 'PREVIEW'}</div><h2 id="dialog-title">${e(filename(asset))}</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭预览">${icon('close', 19)}</button></div><div class="preview-workspace"><div class="preview-media">${isAudio ? `<div class="audio-lightbox">${audioArt()}${audioButton(asset)}<p>试听后，将下方拖拽区域拖入剪映或 AN。</p></div>` : `<div class="lightbox-preview checkerboard" data-preview-viewport tabindex="0" role="region" aria-label="素材预览，滚轮缩放，拖动平移，加减号缩放，0重置">${preview(asset, true)}</div><div class="preview-tools"><span>滚轮缩放 · 拖动查看</span><div class="zoom-controls" role="group" aria-label="预览缩放"><button class="icon-button" data-zoom="out" aria-label="缩小">−</button><output data-zoom-label aria-live="polite">100%</output><button class="icon-button" data-zoom="in" aria-label="放大">+</button><button class="text-button" data-zoom="reset">重置</button></div></div>`}${isAudio || isImage ? '' : previewReplacement(asset)}<div class="lightbox-actions">${dragHandle(asset, 'drag-handle lightbox-drag')}<button class="button secondary" data-action="duplicate-file" data-id="${e(asset.id)}" title="创建独立可编辑的新素材并自动入库，不影响原素材">${icon('copy', 16)}复制并入库</button><button class="button secondary" data-action="reveal-file" data-id="${e(asset.id)}">${icon('folder', 16)}文件位置</button>${isImage ? `<button class="button primary" data-action="send" data-id="${e(asset.id)}">${icon('arrow', 17)}导入 AN</button>` : isAudio ? '' : `<button class="button secondary" data-action="open-animate" data-id="${e(asset.id)}">${icon('file', 16)}用 AN 打开</button><button class="button primary" data-action="send" data-id="${e(asset.id)}">${icon('arrow', 17)}粘贴到舞台</button>`}</div></div><aside class="preview-details" aria-label="素材详情">${renderAssetDetails(asset, snapshot)}</aside></div>`;
+  const id = e(asset.id);
+  const linked = !!asset.linkedPath;
+  const missing = !!asset.sourceMissing;
+  const disabled = missing ? ' disabled' : '';
+  const fla = !isAudio && !isImage;
+  const folderTitle = linked ? '在文件夹中显示同一份原文件' : '在文件夹中显示';
+  const openTitle = linked ? '用 Adobe Animate 打开，保存会写入原文件' : '用 Adobe Animate 打开库内文件';
+  const media = isAudio
+    ? `<div class="audio-lightbox">${audioArt()}${missing ? '' : audioButton(asset)}</div>`
+    : `<div class="lightbox-preview checkerboard" data-preview-viewport tabindex="0" role="region" aria-label="素材预览，滚轮缩放，拖动平移，加减号缩放，0重置">${preview(asset, true)}</div><div class="preview-tools"><div class="zoom-controls" role="group" aria-label="预览缩放"><button class="icon-button" data-zoom="out" aria-label="缩小">−</button><output data-zoom-label aria-live="polite">100%</output><button class="icon-button" data-zoom="in" aria-label="放大">+</button><button class="text-button" data-zoom="reset">重置</button></div></div>`;
+  return `<div class="dialog-heading"><div><h2 id="dialog-title">${e(filename(asset))}</h2></div><button class="icon-button" data-action="close-dialog" aria-label="关闭预览">${icon('close', 19)}</button></div>
+    <div class="preview-workspace">
+      <div class="preview-media">
+        ${media}
+        ${fla ? previewReplacement(asset) : ''}
+        <div class="lightbox-actions">
+          ${missing ? `<button class="button secondary source-relink" data-action="relink-source" data-id="${id}">${icon('link', 15)}重新定位原文件</button>` : dragHandle(asset, 'drag-handle lightbox-drag')}
+          <button class="button secondary" data-action="duplicate-file" data-id="${id}" title="创建独立可编辑的新素材并加入素材库"${disabled}>${icon('copy', 16)}复制并入库</button>
+          <button class="button secondary" data-action="reveal-file" data-id="${id}" title="${folderTitle}"${disabled}>${icon('folder', 16)}文件位置</button>
+          ${fla ? `<button class="button secondary" data-action="open-animate" data-id="${id}" title="${openTitle}"${disabled}>${icon('file', 16)}${linked ? '用 AN 打开原文件' : '用 AN 打开'}</button>` : ''}
+          ${isAudio ? '' : `<button class="button primary" data-action="send" data-id="${id}"${disabled}>${icon('arrow', 17)}${isImage ? '导入 AN' : '粘贴到舞台'}</button>`}
+        </div>
+        ${fla && linked && !missing ? '<p class="linked-save-note">在 AN 中保存会写入原文件。</p>' : ''}
+      </div>
+      <aside class="preview-details" aria-label="素材详情">${renderAssetDetails(asset, snapshot)}</aside>
+    </div>`;
 }
 
 function preview(asset, large = false) {
@@ -42,7 +66,8 @@ function preview(asset, large = false) {
     if (animated && !large) return `<span class="animation-cover ${poster ? '' : 'no-poster'}">${poster ? `<img src="${e(poster)}" alt="${e(filename(asset))}的静态预览" loading="lazy" draggable="false">` : `${icon('spark', 34)}<small>悬停播放动图</small>`}</span><img class="animated-image" data-hover-animation="${e(animatedUrl)}" ${poster ? `data-poster="${e(poster)}"` : ''} alt="${e(filename(asset))}的动态预览" draggable="false" hidden>`;
     return `<img src="${e(animated ? animatedUrl : asset.previewUrl)}" alt="${e(filename(asset))}的预览" loading="${large ? 'eager' : 'lazy'}" draggable="false">`;
   }
-  return `<div class="preview-placeholder ${state}"${state === 'error' && asset.previewError ? ` title="${e(asset.previewError)}"` : ''}>${state === 'error' ? icon('alert', large ? 32 : 26) : '<span class="spinner"></span>'}<span>${state === 'error' ? '暂时无法预览' : '正在生成预览'}</span>${large && state === 'error' && asset.kind !== 'image' && asset.assetType !== 'image' ? '<small>请重新生成预览或查看下方详情中的原因</small>' : ''}</div>`;
+  if (asset.sourceMissing) return `<div class="preview-placeholder error">${icon('alert', large ? 32 : 26)}<span>暂无预览</span></div>`;
+  return `<div class="preview-placeholder ${state}"${state === 'error' && asset.previewError ? ` title="${e(asset.previewError)}"` : ''}>${state === 'error' ? icon('alert', large ? 32 : 26) : '<span class="spinner"></span>'}<span>${state === 'error' ? '暂时无法预览' : '正在生成预览'}</span>${large && state === 'error' && asset.kind !== 'image' && asset.assetType !== 'image' ? '<small>请重新生成预览或查看详情中的原因</small>' : ''}</div>`;
 }
 
 export function categoryName(state) {
@@ -112,6 +137,39 @@ export function renderSubcategories(state) {
   }
 }
 
+function assetCard(asset, selected) {
+  const id = e(asset.id), name = e(filename(asset));
+  const audio = assetMode(asset) === 'audio', image = asset.kind === 'image' || asset.assetType === 'image';
+  const missing = !!asset.sourceMissing, disabled = missing ? ' disabled' : '';
+  const liked = isLiked(asset);
+  const folderTitle = asset.linkedPath ? '在文件夹中显示原文件' : '在文件夹中显示';
+  const openTitle = asset.linkedPath ? '用 AN 打开原文件，保存会写入原文件' : '用 AN 打开库内文件';
+  const action = (key, className, glyph, label, hint = label) => `<button class="card-action ${className}" data-action="${key}" data-id="${id}" title="${hint}" aria-label="${hint}"${key === 'zoom-preview' ? '' : disabled}>${icon(glyph, 14)}<span>${label}</span></button>`;
+  const mediaActions = audio ? `${audioButton(asset)}${dragHandle(asset, 'card-action drag-handle audio-drag')}`
+    : `${image ? action('zoom-preview', '', 'zoom', '查看图片') : action('open-animate', 'open', 'file', asset.linkedPath ? '打开原文件' : '用 AN 打开', openTitle)}
+       ${action('send', 'paste', 'arrow', image ? '导入 AN' : '粘贴到舞台')}`;
+  const duration = audio && !missing ? formatTime(asset.duration) : '';
+  return `<article class="asset-card ${selected ? 'selected' : ''} ${audio ? 'audio-card' : ''}" data-asset="${id}" tabindex="0" aria-label="${name}" aria-selected="${selected}">
+    <div class="card-preview ${audio ? 'audio-card-preview' : 'checkerboard'}">
+      <button class="preview-trigger" data-action="zoom-preview" data-id="${id}" title="查看预览" aria-label="预览 ${name}">${audio ? audioArt() : preview(asset)}</button>
+      <span class="format-badge">${e(format(asset))}${!audio && asset.previewFormat === 'gif' ? ' · GIF' : ''}</span>
+      <button class="favorite-button ${asset.favorite ? 'is-favorite' : ''}" data-action="favorite" data-id="${id}" aria-label="${asset.favorite ? '取消收藏' : '收藏'}${name}" aria-pressed="${!!asset.favorite}">${icon('heart', 16)}</button>
+      <button class="like-button ${liked ? 'is-liked' : ''}" data-action="like" data-id="${id}" aria-label="${liked ? '取消点赞' : '点赞'}${name}" aria-pressed="${liked}">${icon('like', 15)}</button>
+      <span class="selected-mark">${icon('check', 13)}</span>
+      ${missing ? `<button class="source-relink card-relink" data-action="relink-source" data-id="${id}" title="重新定位原文件">${icon('alert', 14)}原文件失效</button>` : audio ? '' : dragHandle(asset)}
+    </div>
+    <div class="card-information">
+      <div class="filename-row">
+        <h3 title="${name}">${name}</h3>
+        ${duration ? `<span class="card-duration">${duration}</span>` : ''}
+        <button class="reveal-button duplicate-button" data-action="duplicate-file" data-id="${id}" title="复制并入库" aria-label="复制并加入素材库：${name}"${disabled}>${icon('copy', 14)}</button>
+        <button class="reveal-button" data-action="reveal-file" data-id="${id}" title="${folderTitle}" aria-label="${folderTitle}：${name}"${disabled}>${icon('folder', 14)}</button>
+      </div>
+      <div class="card-actions">${audio && missing ? '' : mediaActions}</div>
+    </div>
+  </article>`;
+}
+
 export function renderGrid(state) {
   const focusedId = document.activeElement?.closest('.asset-card')?.dataset.asset;
   let matches = visibleAssets(state.snapshot.assets, mediaCategory(state.snapshot.categories, state.category), '', state.sort, state.snapshot.categories, state.typeScope || 'all', { hideChildCategories: state.hideChildCategories });
@@ -142,11 +200,7 @@ export function renderGrid(state) {
   document.querySelector('#asset-count').textContent = `${matchedCount} 个素材${matches.length !== matchedCount ? ' · ' + matches.length + ' 项' : ''}`;
   document.querySelector('#asset-grid').innerHTML = assets.map(asset => {
     if (asset.sceneGroup) return sceneGroupCard(asset, asset.sceneMemberIds.every(id => state.selected.has(id)));
-    const selected = state.selected.has(asset.id), isAudio = assetMode(asset) === 'audio', isImage = asset.kind === 'image' || asset.assetType === 'image', status = isAudio || isImage ? 'ready' : previewState(asset);
-    return `<article class="asset-card ${selected ? 'selected' : ''} ${isAudio ? 'audio-card' : ''}" data-asset="${e(asset.id)}" tabindex="0" aria-label="${e(filename(asset))}" aria-selected="${selected}">
-      <div class="card-preview ${isAudio ? 'audio-card-preview' : 'checkerboard'}"><button class="preview-trigger" data-action="zoom-preview" data-id="${e(asset.id)}" title="${isAudio ? '查看音频详情并试听' : '点击放大预览'}" aria-label="${isAudio ? '查看详情' : '放大'}${e(filename(asset))}">${isAudio ? audioArt() : preview(asset)}</button><span class="format-badge">${e(format(asset))}${!isAudio && asset.previewFormat === 'gif' ? ' · GIF' : ''}</span><button class="favorite-button ${asset.favorite ? 'is-favorite' : ''}" data-action="favorite" data-id="${e(asset.id)}" aria-label="${asset.favorite ? '取消收藏' : '收藏'}${e(filename(asset))}" aria-pressed="${!!asset.favorite}">${icon('heart', 16)}</button><button class="like-button ${isLiked(asset) ? 'is-liked' : ''}" data-action="like" data-id="${e(asset.id)}" aria-label="${isLiked(asset) ? '取消点赞' : '点赞'}" aria-pressed="${isLiked(asset)}">${icon('like', 15)}</button><span class="zoom-hint">${icon(isAudio ? 'play' : 'zoom', 15)}</span><span class="selected-mark">${icon('check', 13)}</span>${!isAudio ? dragHandle(asset) : ''}</div>
-      <div class="card-information"><div class="filename-row"><h3 title="${e(filename(asset))}">${e(filename(asset))}</h3><button class="reveal-button duplicate-button" data-action="duplicate-file" data-id="${e(asset.id)}" title="复制并加入素材库，可独立编辑" aria-label="复制并加入素材库：${e(filename(asset))}">${icon('copy', 14)}</button><button class="reveal-button" data-action="reveal-file" data-id="${e(asset.id)}" title="在文件夹中显示" aria-label="在文件夹中显示${e(filename(asset))}">${icon('folder', 14)}</button></div><div><span class="preview-origin ${status}">${isAudio ? '本地音频' : isImage ? '本地图片' : status === 'error' ? '预览失败' : status === 'pending' ? '生成中' : origin(asset)}</span><span>${isAudio ? formatTime(asset.duration) : isImage ? (asset.width && asset.height ? `${Number(asset.width)} × ${Number(asset.height)}` : '图片素材') : asset.frames ? `${Number(asset.frames)} 帧` : assetMode(asset) === 'effect' ? '特效素材' : 'AN 素材'}</span></div><div class="card-actions">${isAudio ? `${audioButton(asset)}${dragHandle(asset, 'card-action drag-handle audio-drag')}` : isImage ? `<button class="card-action" data-action="zoom-preview" data-id="${e(asset.id)}">${icon('zoom', 13)}查看图片</button><button class="card-action paste" data-action="send" data-id="${e(asset.id)}">${icon('arrow', 13)}导入 AN</button>` : `<button class="card-action open" data-action="open-animate" data-id="${e(asset.id)}">${icon('file', 13)}用 AN 打开</button><button class="card-action paste" data-action="send" data-id="${e(asset.id)}">${icon('arrow', 13)}粘贴到舞台</button>`}</div></div>
-    </article>`;
+    return assetCard(asset, state.selected.has(asset.id));
   }).join('');
   const pager = document.querySelector('#asset-pagination');
   if (pager) {
@@ -157,9 +211,10 @@ export function renderGrid(state) {
   empty.hidden = assets.length !== 0;
   if (!assets.length) {
     const isLibraryEmpty = state.snapshot.assets.length === 0;
-    empty.innerHTML = isLibraryEmpty ? `<div class="empty-art" aria-hidden="true"><div class="art-card back"></div><div class="art-card middle"></div><div class="art-card front"><span class="art-orbit"></span><span class="art-moon"></span><span class="art-star">✦</span><span class="art-label">YOUR NEXT FRAME</span></div><span class="art-spark spark-one">✦</span><span class="art-spark spark-two">+</span></div><span class="empty-kicker">让好素材，随时触手可及</span><h2>把你的 .fla 素材，放进安安。</h2><p>导入后自动生成预览，在这里挑选、整理，<br>再把喜欢的素材送进 Adobe Animate。</p><button class="button primary" data-action="import">${icon('upload', 18)}导入第一份素材</button><button class="text-button demo-button" data-action="demo">先用示例逛一逛 ${icon('arrow', 15)}</button>` : `<div class="empty-search">${icon(state.query ? 'search' : 'folder', 42)}</div><h2>${state.query ? '还没有找到这份灵感' : '这里还没有素材'}</h2><p>${state.query ? '试试其他名称或标签。' : state.category === 'liked' ? '点一下素材上的赞，暂存 24 小时。' : '选中素材后，点击分类即可收进这里。'}</p><button class="button secondary" data-action="${state.query ? 'clear-search' : 'home'}">${state.query ? '清除搜索' : '查看全部素材'}</button>`;
+    empty.innerHTML = isLibraryEmpty
+      ? `<div class="empty-search" aria-hidden="true">${icon('folder', 31)}</div><h2>素材库为空</h2><p>拖入 FLA、图片或音频，也可以选择文件夹导入。</p><div class="empty-actions"><button class="button primary" data-action="import">${icon('plus', 16)}导入素材</button><button class="button secondary demo-button" data-action="demo">加载示例</button></div>`
+      : `<div class="empty-search" aria-hidden="true">${icon(state.query ? 'search' : 'folder', 31)}</div><h2>${state.query ? '没有匹配的素材' : '这里还没有素材'}</h2><p>${state.query ? '试试其他名称或标签。' : state.category === 'liked' ? '点赞会保留 24 小时。' : '在素材库中选择素材，再加入此分类。'}</p><button class="button secondary" data-action="${state.query ? 'clear-search' : 'home'}">${state.query ? '清除搜索' : '查看全部素材'}</button>`;
   }
-  document.querySelector('#footer-summary').textContent = state.snapshot.assets.length ? `素材库共 ${state.snapshot.assets.length} 份素材 · 本地保存` : '你的素材，只在这台电脑上。';
   if (focusedId) document.querySelector(`.asset-card[data-asset="${CSS.escape(focusedId)}"]`)?.focus({ preventScroll: true });
 }
 
@@ -226,12 +281,16 @@ export function renderStatus(state) {
   document.querySelector('#connection').setAttribute('aria-label', connected ? 'AN 已连接，查看连接设置' : 'AN 未连接，查看连接设置');
   document.querySelector('#connection').title = connected ? 'AN 已连接 · 查看连接设置' : 'AN 未连接 · 查看连接设置';
   document.querySelector('#connection').innerHTML = `<span class="status-dot"></span><span>${connected ? 'AN 已连接' : 'AN 未连接'}</span>`;
-  document.querySelector('#sidebar-bridge').textContent = connected ? '已连接 · 可以接收素材' : '打开 AN 面板即可接收';
+  const sidebarBridge = document.querySelector('#sidebar-bridge');
+  if (sidebarBridge) {
+    sidebarBridge.textContent = connected ? 'AN 已连接' : 'AN 未连接';
+    sidebarBridge.closest?.('.bridge-card')?.classList.toggle('connected', connected);
+  }
   const status = document.querySelector('#queue-status');
   const pending = Array.isArray(queue.pending) ? queue.pending.length : Number(queue.pending) || 0;
   const active = Array.isArray(queue.active) ? queue.active.length : Number(queue.active) || (queue.active ? 1 : 0);
   status.hidden = !(pending || active);
-  status.innerHTML = `<span class="spinner"></span><span>正在整理预览${active ? ` · 生成中 ${active} 份` : ''}${pending ? ` · 等待 ${pending} 份` : ''}</span><small>你可以继续浏览素材</small>`;
+  status.innerHTML = `<span class="spinner"></span><span>正在生成预览${active && pending ? ` · 等待 ${pending} 份` : ` · ${active || pending} 份`}</span>`;
   const transfer = document.querySelector('#bridge-status');
   transfer.hidden = !state.transferVisible || (!bridge.pending && !bridge.result);
   transfer.classList.toggle('transfer-error', !!bridge.result && !bridge.result.ok);
@@ -243,6 +302,5 @@ export function renderStatus(state) {
   breadcrumb.innerHTML = trail.length
     ? trail.map((item, index) => `${index ? `<span class="breadcrumb-separator" aria-hidden="true">${icon('chevron', 10)}</span>` : ''}<button class="breadcrumb-link ${index === trail.length - 1 ? 'current' : ''}" data-action="category" data-id="${e(item.id)}" ${index === trail.length - 1 ? 'aria-current="page"' : ''}>${e(item.name)}</button>`).join('')
     : `<span class="breadcrumb-current">${e(name)}</span>`;
-  document.querySelector('#page-title').innerHTML = `${e(name)}<span class="heading-dot">.</span>`;
-  document.querySelector('#page-description').textContent = ({ favorites: '长期收藏，随时回来取用。', liked: '临时喜欢，24 小时后自动退场。', uncategorized: '整理一下，让好素材各得其所。', all: '把灵感收好，让创作轻一点。', ordinary: '静态预览，快速挑选并送进 AN。', effects: '悬停播放动图，让每个特效一目了然。', audio: '点击试听，拖入剪映或 AN 使用。' })[state.category] || '包含这个分类与它的所有子分类。';
+  document.querySelector('#page-title').textContent = name;
 }

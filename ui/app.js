@@ -18,7 +18,9 @@ import { mountCategorySelects } from './category-select.mjs';
 import { createImportPreferences } from './import-preferences.mjs';
 import { mountFileDrop } from './import-workspace.mjs';
 import { mountUnifiedImport, openSupportAuthor } from './import-dialog-workspace.mjs';
+import { mountStorage } from './storage.mjs';
 import { mountWatchedFolders } from './watched-folders.mjs';
+import { mountAgentAccess } from './agent-access.mjs';
 import { openAuthorFeedback, copyAuthorEmail } from './author-feedback.mjs';
 import { THEMES, createAppearancePreferences, mountAppearance } from './appearance.mjs';
 import { mountTopNavigation } from './top-navigation.mjs';
@@ -33,7 +35,7 @@ import { createOnboardingPreferences, mountOnboarding } from './onboarding.mjs';
 
 const state = { snapshot: { assets: [], categories: [], queue: {}, bridge: {} }, category: 'all', favoriteCategory: 'all', typeScope: 'all', query: '', categoryQuery: '', collapsedCategories: new Set(), sort: 'newest', density: 'auto', browsePreferences: loadBrowsePreferences(), browseViewport: {}, browseLayout: null, browseTotal: 0, page: 0, pageView: null, hideChildCategories: false, importMode: 'ordinary', importCategoryId: undefined, selected: new Set(), anchor: null, detail: null, inspectorOpen: false, quickCategories: false, busy: false, visible: [], receivedSnapshot: false };
 let toastTimer, disposeViewer, seekingAudio = false, syncVersion, refreshPromise, refreshTimer, refreshStopped = false;
-let updateTimer, updatePromise, updateResult = { currentVersion: '0.3.19', status: 'idle' }, checkUpdatesOnStart = true;
+let updateTimer, updatePromise, updateResult = { currentVersion: '0.4.0', status: 'idle' }, checkUpdatesOnStart = true;
 let browseResizeFrame = null;
 const $ = selector => document.querySelector(selector);
 const categorySelects = mountCategorySelects({ document });
@@ -89,6 +91,9 @@ window.addEventListener('beforeunload', () => {
 const pluginControls = mountPluginControls({ document, api: window.shelf, confirm: options => confirmation.ask(options) });
 const downloadControls = mountUpdateDownloadControls({ document, api: window.shelf, confirm: options => confirmation.ask(options), getUpdate: () => updateResult });
 const unifiedImport = mountUnifiedImport({ document, api: window.shelf, state, closeDialog, openLegacy: openImportDialog, icon, escapeHtml: e, categorySelects, preferences: importPreferences, importCategoryOptions, defaultImportCategory, run, refresh, busy, toast, onError: errorToast });
+const agentAccess = mountAgentAccess({ document, api: window.shelf, closeDialog, icon });
+$('.agent-access-trigger').hidden = typeof window.shelf?.agentAccess !== 'function';
+const storage = mountStorage({ document, api:window.shelf, closeDialog, icon, escapeHtml:e, toast, refresh });
 const watchedFolders = mountWatchedFolders({ document, api: window.shelf, closeDialog, icon, escapeHtml: e });
 const fileDrop = mountFileDrop({ root: document, api: window.shelf, canAccept: () => !state.busy && !onboardingControls.isOpen() && !confirmation.isOpen(), onFiles: selection => unifiedImport.acceptSelection(selection), onError: errorToast, onHover: value => document.body.classList.toggle('is-file-dragging', value) });
 const sceneGroups = mountSceneGroups({ document, getSnapshot: () => state.snapshot, getSelected: () => state.selected, run, refresh, closeDialog, toast, confirmation, onError: errorToast, onCreated: () => { state.selected.clear(); renderAll(); } });
@@ -240,7 +245,7 @@ function applySnapshot(snapshot, preserveInspector = true) {
   sceneGroups.sync();
   const currentPreview = previewId && state.snapshot.assets.find(asset => asset.id === previewId);
   if (currentPreview) {
-    if (['previewRevision', 'previewUrl', 'animatedPreviewUrl', 'previewPosterUrl', 'previewStatus', 'previewUndoUntil']
+    if (['linkedPath', 'sourceMissing', 'previewRevision', 'previewUrl', 'animatedPreviewUrl', 'previewPosterUrl', 'previewStatus', 'previewUndoUntil']
       .some(key => previousPreview?.[key] !== currentPreview[key])) refreshPreviewMedia(currentPreview);
     else refreshPreviewDetails(currentPreview);
   } else if (previewId) closeDialog();
@@ -259,7 +264,10 @@ async function refresh({ preserveInspector = true } = {}) {
         if (JSON.stringify(result) !== JSON.stringify(state.snapshot)) applySnapshot(result, preserveInspector);
       } else {
         syncVersion = result.version;
-        if (result.snapshot) applySnapshot(result.snapshot, preserveInspector);
+        if (result.snapshot) {
+          applySnapshot(result.snapshot, preserveInspector);
+          storage.offer(result.snapshot.assets);
+        }
       }
     }
     catch (error) { $('#host-error').hidden = false; $('#host-error').textContent = error.message || '无法读取本地素材库'; }
@@ -372,7 +380,7 @@ function renderUpdateDialog() {
     : ['暂时无法检查新版', '网络暂不可用，稍后可重试；本地素材和日常使用不受影响。'];
   $('#update-status').dataset.state = status;
   $('#update-status').innerHTML = `<strong>${e(copy[0])}</strong><p>${e(copy[1])}</p>`;
-  $('#update-current-version').textContent = `当前版本 v${updateResult.currentVersion || '0.3.19'}`;
+  $('#update-current-version').textContent = `当前版本 v${updateResult.currentVersion || '0.4.0'}`;
   const reminder = $('#update-reminder-status');
   if (reminder) {
     const until = updatePromptPreferences.get().snoozedUntil;
@@ -652,7 +660,7 @@ async function revealFile(id) {
   try {
     const result = await call('revealInFolder', asset.id);
     if (result?.independentCopy) toast('已定位这份独立素材文件');
-    else if (result?.location === 'managed') toast('原文件已不在原位置，已定位素材库副本');
+    else if (result?.location === 'managed') toast('已定位目前使用的库内文件');
   } catch (error) { errorToast(error); }
 }
 async function updatePreviewImage(id, restore = false) {
@@ -797,6 +805,8 @@ async function action(event) {
   const target = event.target.closest('[data-action]');
   if (!target || state.busy) return;
   const actionName = target.dataset.action, id = target.dataset.id;
+  if (agentAccess.handle(actionName)) return;
+  if (storage.handle(actionName, target)) return;
   if (watchedFolders.handle(actionName, target)) return;
   if (unifiedImport.handle(actionName, target)) return;
   if (sceneGroups.handle(actionName, target)) return;
@@ -1034,6 +1044,34 @@ let savedDensity = 'auto';
 try { savedDensity = localStorage.getItem('anshelf-density') || 'auto'; checkUpdatesOnStart = localStorage.getItem('anshelf-check-updates-on-start') !== 'false'; const folds = JSON.parse(localStorage.getItem('anshelf-category-folds') || '[]'); if (Array.isArray(folds)) state.collapsedCategories = new Set(folds.filter(id => typeof id === 'string')); } catch { /* use default */ }
 const unsubscribeDragError = window.shelf?.onDragError?.(message => toast(typeof message === 'string' ? message : message?.message || '未能开始拖拽，请重试。'));
 const unsubscribeImportNotice = window.shelf?.onImportNotice?.(message => { state.importNotice = String(message); if (!state.busy) { toast(state.importNotice, null, 7000); state.importNotice = null; } refresh(); });
+let agentQuery = null;
+function showAgentSearch() {
+  if (agentQuery === null) return;
+  if ($('#dialog').open && $('[data-agent-panel]')) closeDialog();
+  onboardingControls.dismissForNavigation();
+  if (document.querySelector('dialog[open]')) return; // leave in-progress edits and confirmations alone
+  const query = agentQuery;
+  agentQuery = null;
+  state.category = state.favoriteCategory = state.typeScope = 'all';
+  state.query = $('#search').value = query;
+  state.page = 0;
+  state.selected.clear();
+  state.anchor = state.detail = null;
+  state.quickCategories = false;
+  const tools = $('#workspace-tools');
+  if (tools) tools.open = false;
+  for (const name of ['sort', 'density', 'filter', 'browse']) closeMenu(name);
+  renderAll();
+  $('.main').scrollTop = 0;
+  $('#search').focus({ preventScroll: true });
+}
+const unsubscribeAgentSearch = window.shelf?.onAgentSearch?.(query => {
+  if (typeof query !== 'string' || !query.trim()) return;
+  agentQuery = query;
+  showAgentSearch();
+});
+document.addEventListener('close', showAgentSearch, true);
+window.addEventListener('beforeunload', () => { unsubscribeAgentSearch?.(); document.removeEventListener('close', showAgentSearch, true); }, { once: true });
 window.addEventListener('beforeunload', () => { refreshStopped = true; clearTimeout(refreshTimer); clearTimeout(updateTimer); gridObserver.disconnect(); unifiedImport.dispose(); fileDrop.dispose(); disposePreview(); audio.dispose(); stageDrag.dispose(); skinControls.dispose(); appearanceControls.dispose(); topNavigation.dispose(); confirmation.dispose(); pluginControls.dispose(); downloadControls.dispose(); unsubscribeConfirm?.(); unsubscribeDragError?.(); unsubscribeImportNotice?.(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !refreshStopped) { clearTimeout(refreshTimer); pollRefresh(); } });
 applyAppearance(appearancePreferences.get(), true);

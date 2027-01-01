@@ -9,6 +9,10 @@ const DRAG_TTL_MS = 5 * 60 * 1000;
 const STAGE_DROP_TTL_MS = 5000;
 const IMPORT_RESOLUTIONS = [256, 512, 1024, 2048];
 const DOCUMENT_IMPORT_PREFERENCES_KEY = 'anshelf.documentImportPreferences.v1';
+const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const SHA256 = /^[a-f0-9]{64}$/;
+const DIRECT_IMAGES = ['.png', '.jpg', '.jpeg'];
+const AUDIO_EXTENSIONS = ['.wav', '.mp3', '.ogg', '.flac'];
 
 function documentImportOptions(options) {
   if (options === undefined) return undefined;
@@ -49,23 +53,130 @@ function validateDelivery(request, now) {
   if (now !== undefined && (request.createdAt > now + 1000 || request.expiresAt <= now)) throw new Error('舞台拖拽请求已过期，请重新拖入');
 }
 
+function lstatIfPresent(file) {
+  try { return fs.lstatSync(file); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  }
+}
+
 function noLinks(value) {
   let cursor = path.resolve(value);
+  const chain = [];
   while (true) {
-    if (fs.existsSync(cursor) && fs.lstatSync(cursor).isSymbolicLink()) throw new Error('路径包含符号链接');
+    chain.push(cursor);
     const parent = path.dirname(cursor);
     if (parent === cursor) break;
     cursor = parent;
   }
+  for (const component of chain.reverse()) {
+    const stat = lstatIfPresent(component);
+    if (!stat) break;
+    if (stat.isSymbolicLink()) throw new Error('路径包含符号链接');
+  }
+}
+
+function localAbsolutePath(file) {
+  if (typeof file !== 'string' || /[\x00-\x1f]/.test(file) || !path.isAbsolute(file)) throw new Error('需要本地绝对路径');
+  const local = process.platform === 'win32' ? file.replace(/\//g, '\\') : file;
+  if (path.resolve(local) !== local) throw new Error('需要规范的本地路径');
+  if (process.platform === 'win32' && (!/^[a-z]:\\/i.test(local) || local.slice(3).split('\\').some(part =>
+    /[<>:"/|?*]|[ .]$|^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .]|$)/i.test(part)))) throw new Error('不安全的本地路径');
+  return local;
+}
+
+function readLocationRecord(file, optional) {
+  noLinks(file);
+  const stat = lstatIfPresent(file);
+  if (!stat && optional) return null;
+  if (!stat?.isFile() || stat.size > 4096) throw new Error('位置记录不可读');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!record || record.version !== 1 || typeof record.token !== 'string' || !UUID.test(record.token)) throw new Error('位置记录无效');
+  return record;
+}
+
+function libraryRoot(defaultRoot) {
+  try {
+    const pointer = readLocationRecord(path.join(defaultRoot, 'library-location.json'), true);
+    if (!pointer) return defaultRoot;
+    const root = localAbsolutePath(pointer.root);
+    noLinks(root);
+    if (!lstatIfPresent(root)?.isDirectory()) throw new Error('迁移位置不是本地目录');
+    const canonical = fs.realpathSync(root);
+    if (path.relative(canonical, root)) throw new Error('迁移位置不是规范的本地目录');
+    const marker = readLocationRecord(path.join(canonical, '.anshelf-library.json'), false);
+    if (marker.token !== pointer.token) throw new Error('位置记录与素材库标记不匹配');
+    return canonical;
+  } catch (error) { throw new Error('无法验证素材库位置：' + String(error.message || error)); }
 }
 
 function localURI(file) {
   return 'file:///' + file.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '$1|').split('/').map((part, i) => i === 0 ? part : encodeURIComponent(part)).join('/');
 }
 
+function linkedRecord(asset, kind, extensions) {
+  return asset && asset.kind === kind && asset.managedPath === null && typeof asset.linkedPath === 'string'
+    && typeof asset.hash === 'string' && SHA256.test(asset.hash)
+    && extensions.includes(asset.extension) && path.extname(asset.linkedPath).toLowerCase() === asset.extension
+    && Array.isArray(asset.sourcePaths) && asset.sourcePaths.length === 1 && asset.sourcePaths[0] === asset.linkedPath;
+}
+
+function sameFile(before, after) {
+  return before.dev === after.dev && before.ino === after.ino && before.size === after.size
+    && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs;
+}
+
+function verifyBytes(source, expectedHash, linkedStat) {
+  const tooBig = () => new Error('素材文件过大，当前验证上限为 512 MB');
+  const initial = linkedStat || fs.statSync(source);
+  if (initial.size > MAX_FLA_BYTES) throw tooBig();
+  const descriptor = fs.openSync(source, 'r');
+  const bytes = Buffer.allocUnsafe(1024 * 1024);
+  const hash = crypto.createHash('sha256');
+  try {
+    if (linkedStat && !sameFile(initial, fs.fstatSync(descriptor))) throw new Error('原文件在验证期间已变更，请重试');
+    let position = 0, count;
+    while ((count = fs.readSync(descriptor, bytes, 0, bytes.length, position)) > 0) {
+      if (position + count > MAX_FLA_BYTES) throw tooBig();
+      hash.update(bytes.subarray(0, count));
+      position += count;
+    }
+    if (linkedStat) {
+      noLinks(source);
+      if (!sameFile(initial, fs.fstatSync(descriptor)) || !sameFile(initial, fs.lstatSync(source))) throw new Error('原文件在验证期间已变更，请重试');
+    }
+  } finally { fs.closeSync(descriptor); }
+  if (hash.digest('hex') !== expectedHash) throw new Error('素材哈希不匹配，请刷新素材库后重试');
+}
+
+async function verifyAudioBytes(source, expectedHash, initial, signal) {
+  const limit = () => new Error('音频文件过大，当前验证上限为 512 MB');
+  if (initial.size > MAX_FLA_BYTES) throw limit();
+  const descriptor = await fs.promises.open(source, 'r');
+  const hash = crypto.createHash('sha256');
+  try {
+    if (!sameFile(initial, await descriptor.stat())) throw new Error('音频在验证期间已变更，请重试');
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    let position = 0;
+    while (!signal?.aborted) {
+      const { bytesRead } = await descriptor.read(chunk, 0, chunk.length, position);
+      if (!bytesRead) break;
+      position += bytesRead;
+      if (position > MAX_FLA_BYTES) throw limit();
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    if (signal?.aborted) return false;
+    noLinks(source);
+    if (!sameFile(initial, await descriptor.stat()) || !sameFile(initial, await fs.promises.lstat(source))) throw new Error('音频在验证期间已变更，请重试');
+  } finally { await descriptor.close(); }
+  if (hash.digest('hex') !== expectedHash) throw new Error('音频哈希不匹配，请刷新素材库后重试');
+  return true;
+}
+
 class Queue {
-  constructor(root) {
-    this.root = path.resolve(root);
+  constructor(root, { resolveLocation = false } = {}) {
+    const defaultRoot = path.resolve(root);
+    this.root = resolveLocation ? libraryRoot(defaultRoot) : defaultRoot;
     noLinks(this.root);
     noLinks(path.join(this.root, 'bridge'));
     fs.mkdirSync(path.join(this.root, 'bridge'), { recursive: true });
@@ -119,17 +230,29 @@ class Queue {
       },
     };
   }
-  readAudioIndex() {
+  readLibraryIndex() {
     const index = path.join(this.root, 'library.json');
     noLinks(index);
-    if (!fs.existsSync(index)) return { assets: [], categories: [] };
-    const stat = fs.statSync(index);
+    const stat = lstatIfPresent(index);
+    if (!stat) return { assets: [], categories: [] };
     if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('素材库索引过大或不可读');
     const data = JSON.parse(fs.readFileSync(index, 'utf8'));
     if (!data || !Array.isArray(data.assets)) throw new Error('素材库索引无效');
+    return data;
+  }
+  readAudioIndex() {
+    const data = this.readLibraryIndex();
+    const seenIds = new Set(), duplicateIds = new Set();
+    for (const item of data.assets) {
+      if (!item || typeof item.id !== 'string') continue;
+      if (seenIds.has(item.id)) duplicateIds.add(item.id);
+      seenIds.add(item.id);
+    }
     return {
       assets: data.assets.filter(item => item && item.kind === 'audio' && typeof item.id === 'string' && /^[a-zA-Z0-9-]{1,80}$/.test(item.id)
-        && typeof item.managedPath === 'string' && /^assets[\\/](?:[a-f0-9-]{36}[\\/])?[^\\/:\0]+\.(wav|mp3|ogg|flac)$/i.test(item.managedPath)),
+        && !duplicateIds.has(item.id) && (item.linkedPath != null
+          ? data.version === 2 && linkedRecord(item, 'audio', AUDIO_EXTENSIONS)
+          : typeof item.managedPath === 'string' && /^assets[\\/](?:[a-f0-9-]{36}[\\/])?[^\\/:\0]+\.(wav|mp3|ogg|flac)$/i.test(item.managedPath))),
       categories: Array.isArray(data.categories) ? data.categories : [],
     };
   }
@@ -142,7 +265,7 @@ class Queue {
     }
     const memberships = new Set();
     const assets = data.assets.map(asset => {
-      const extension = path.extname(asset.managedPath).toLowerCase();
+      const extension = path.extname(asset.linkedPath || asset.managedPath).toLowerCase();
       const categoryIds = Array.from(new Set([asset.categoryId].concat(Array.isArray(asset.categoryIds) ? asset.categoryIds : []).filter(id => byId.has(id))));
       for (const id of categoryIds) memberships.add(id);
       return { id: asset.id, name: String(asset.name || asset.originalName || '未命名音频'), originalName: String(asset.originalName || ''),
@@ -166,36 +289,49 @@ class Queue {
     }));
     return { assets, categories };
   }
-  resolveAudio(id, insertableOnly) {
+  async resolveAudio(id, insertableOnly, signal) {
+    if (signal?.aborted) throw new Error('已取消音频验证');
     const asset = typeof id === 'string' && this.readAudioIndex().assets.find(item => item.id === id);
     if (!asset) throw new Error('本地音频已移除，请刷新列表');
-    if (insertableOnly && !/\.(wav|mp3)$/i.test(asset.managedPath)) throw new Error('当前仅支持插入 WAV 和 MP3');
-    return { source: this.audioSource(asset), asset };
+    if (insertableOnly && !/\.(wav|mp3)$/i.test(asset.linkedPath || asset.managedPath)) throw new Error('当前仅支持插入 WAV 和 MP3');
+    const source = await this.audioSource(asset, signal);
+    if (!source || signal?.aborted) throw new Error('已取消音频验证');
+    return { source, asset };
   }
-  audioSource(asset) {
+  async audioSource(asset, signal) {
+    if (asset.linkedPath) {
+      const stat = this.externalFile(asset.linkedPath);
+      return await verifyAudioBytes(asset.linkedPath, asset.hash, stat, signal) ? asset.linkedPath : null;
+    }
     const source = this.requireInside(path.join(this.root, asset.managedPath), 'assets');
     let stat;
     try { stat = fs.lstatSync(source); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (!stat || !stat.isFile() || !stat.size) throw new Error('库内音频文件缺失或为空，请重新导入');
     return source;
   }
-  audioMetadataUrls(ids) {
+  async audioMetadataUrls(ids, signal) {
     if (!Array.isArray(ids) || ids.length > 40) throw new Error('音频时长读取数量无效');
     const wanted = new Set(ids), urls = new Map();
-    if (!wanted.size) return urls;
+    if (!wanted.size || signal?.aborted) return urls;
     for (const asset of this.readAudioIndex().assets) {
       if (!wanted.delete(asset.id)) continue;
-      try { urls.set(asset.id, pathToFileURL(this.audioSource(asset)).href); } catch { /* A missing file cannot block the page. */ }
-      if (!wanted.size) break;
+      try {
+        const source = await this.audioSource(asset, signal);
+        if (source && !signal?.aborted) urls.set(asset.id, pathToFileURL(source).href);
+      } catch { /* A missing or changed file cannot block the page. */ }
+      if (!wanted.size || signal?.aborted) break;
     }
     return urls;
   }
-  audioMediaUrl(id) {
-    return pathToFileURL(this.resolveAudio(id, false).source).href;
+  async audioMediaUrl(id, signal) {
+    return pathToFileURL((await this.resolveAudio(id, false, signal)).source).href;
   }
-  audioInsertRequest(id) {
-    const { source, asset } = this.resolveAudio(id, true);
-    return { sourceURI: localURI(source), name: String(asset.name || asset.originalName || '音频').slice(0, 120) };
+  async audioInsertRequest(id, signal) {
+    const { source, asset } = await this.resolveAudio(id, true, signal);
+    const sourceURI = localURI(source);
+    const request = { sourceURI, name: String(asset.name || asset.originalName || '音频').slice(0, 120) };
+    if (asset.linkedPath) Object.assign(request, { id: asset.id, hash: asset.hash, linked: true, trustedSourceURI: sourceURI });
+    return request;
   }
 
   requireInside(value, folder) {
@@ -206,13 +342,46 @@ class Queue {
     return candidate;
   }
   validate(request) {
-    if (!request || request.version !== 2 || !/^[a-zA-Z0-9-]{1,80}$/.test(request.requestId || '') || !request.asset || !/^[a-f0-9]{64}$/.test(request.asset.hash || '')) throw new Error('无效的素材请求');
+    if (!request || request.version !== 2 || typeof request.requestId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(request.requestId)
+      || typeof request.asset?.hash !== 'string' || !SHA256.test(request.asset.hash)) throw new Error('无效的素材请求');
     validateDelivery(request);
-    if (path.resolve(request.managedRoot || '') !== this.root) throw new Error('素材库根目录不匹配');
-    const source = this.requireInside(request.asset.sourcePath, 'assets');
+    if (typeof request.managedRoot !== 'string' || path.resolve(request.managedRoot) !== this.root) throw new Error('素材库根目录不匹配');
     const image = request.asset.kind === 'image';
-    if (image !== (request.delivery === 'image-import') || !(image ? ['.png','.jpg','.jpeg'] : ['.fla']).includes(path.extname(source).toLowerCase()) || !fs.statSync(source).isFile()) throw new Error('只能插入受管理的本地 FLA 或图片');
+    const extensions = image ? DIRECT_IMAGES : ['.fla'];
+    const linked = request.asset.linked === true;
+    if (request.asset.linked !== undefined && request.asset.linked !== false && !linked) throw new Error('素材路径类型无效');
+    if (image !== (request.delivery === 'image-import')) throw new Error('素材请求类型与传递方式不匹配');
+    if (linked) {
+      const { id, kind, sourcePath } = request.asset;
+      if (localAbsolutePath(sourcePath) !== sourcePath) throw new Error('需要规范的本地路径');
+      if (request.managedRoot !== this.root || typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)
+        || (!image && kind !== undefined && kind !== 'fla') || !extensions.includes(path.extname(sourcePath).toLowerCase())) throw new Error('原文件请求格式无效');
+      // The poll only checks the envelope. Re-read the index at the time of
+      // insertion, so a pending request never repeatedly parses the library.
+      return sourcePath;
+    }
+    const source = this.requireInside(request.asset.sourcePath, 'assets');
+    if (!extensions.includes(path.extname(source).toLowerCase()) || !fs.statSync(source).isFile()) throw new Error('只能插入受管理的本地 FLA 或图片');
     return source;
+  }
+  externalFile(source) {
+    if (localAbsolutePath(source) !== source) throw new Error('需要规范的本地路径');
+    const relative = path.relative(this.root, source);
+    if (!relative || (!path.isAbsolute(relative) && !relative.startsWith('..' + path.sep) && relative !== '..')) throw new Error('原文件路径不能指向素材库内部');
+    noLinks(source);
+    const stat = lstatIfPresent(source);
+    if (!stat?.isFile() || !stat.size) throw new Error('原文件缺失或为空，请在管理器重新定位');
+    if (fs.realpathSync.native(source) !== source) throw new Error('原文件路径不是规范的本地路径');
+    return stat;
+  }
+  verifyLinkedRequest(request, source) {
+    const data = this.readLibraryIndex();
+    const records = data.version === 2 ? data.assets.filter(item => item?.id === request.asset.id) : [];
+    const asset = records[0];
+    const kind = request.asset.kind === 'image' ? 'image' : 'fla';
+    if (records.length !== 1 || !linkedRecord(asset, kind, kind === 'image' ? DIRECT_IMAGES : ['.fla'])
+      || asset.linkedPath !== source || asset.hash !== request.asset.hash) throw new Error('原文件请求与素材库索引不匹配');
+    return this.externalFile(source);
   }
   pending() {
     const request = this.read('pending.json');
@@ -245,7 +414,7 @@ class Queue {
     return request;
   }
   heartbeat(busy, documentId = null) {
-    this.atomic('status.json', { version: 1, updatedAt: Date.now(), app: 'Animate', pluginVersion: '0.3.27', busy: Boolean(busy), capabilities: { stageDrop: 1, directSource: 1, imageImport: 1 }, documentId: validDocumentId(documentId) ? documentId : null });
+    this.atomic('status.json', { version: 1, updatedAt: Date.now(), app: 'Animate', pluginVersion: '0.4.0', busy: Boolean(busy), capabilities: { stageDrop: 1, directSource: 1, imageImport: 1, linkedSource: 1 }, documentId: validDocumentId(documentId) ? documentId : null });
   }
   documentImportFile(folder, requestId) {
     if (!/^[a-zA-Z0-9-]{1,80}$/.test(requestId || '')) throw new Error('当前文档请求编号无效');
@@ -309,8 +478,9 @@ class Queue {
         return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
       };
       const requested = key(file);
-      const asset = requested && data.assets.find(item => item && item.kind !== 'audio'
-        && (typeof item.managedPath === 'string' && key(path.resolve(this.root, item.managedPath)) === requested
+      const asset = requested && data.assets.find(item => item && item.kind !== 'audio' && (item.linkedPath != null
+        ? data.version === 2 && linkedRecord(item, 'fla', ['.fla']) && key(item.linkedPath) === requested
+        : typeof item.managedPath === 'string' && key(path.resolve(this.root, item.managedPath)) === requested
           || Array.isArray(item.sourcePaths) && item.sourcePaths.some(source => key(source) === requested)));
       if (asset) {
         defaults.mode = asset.assetType === 'effect' ? 'effect' : 'ordinary';
@@ -323,10 +493,13 @@ class Queue {
   }
   requestDocumentImport(file, options) {
     const selectedOptions = documentImportOptions(options);
-    if (typeof file !== 'string' || file.includes('\0') || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.fla') throw new Error('请先保存为本地 FLA 文件');
-    noLinks(file);
-    if (!fs.statSync(file).isFile()) throw new Error('当前 FLA 文件不存在');
-    const request = { version: 1, requestId: crypto.randomBytes(16).toString('hex'), file, createdAt: Date.now() };
+    if (typeof file !== 'string' || path.extname(file).toLowerCase() !== '.fla') throw new Error('请先保存为本地 FLA 文件');
+    const source = localAbsolutePath(file);
+    noLinks(source);
+    if (!lstatIfPresent(source)?.isFile()) throw new Error('当前 FLA 文件不存在');
+    const canonical = fs.realpathSync.native(source);
+    if (path.relative(canonical, source)) throw new Error('当前 FLA 文件路径不安全');
+    const request = { version: 1, requestId: crypto.randomBytes(16).toString('hex'), file: canonical, createdAt: Date.now() };
     if (selectedOptions !== undefined) request.options = selectedOptions;
     this.documentImportFile('inbox', request.requestId);
     this.atomic(path.join('document-import/inbox', request.requestId + '.json'), request);
@@ -351,20 +524,14 @@ class Queue {
   prepare(request) {
     const source = this.validate(request);
     validateDelivery(request, Date.now());
-    if (fs.statSync(source).size > MAX_FLA_BYTES) throw new Error('素材 FLA 过大，当前插入上限为 512 MB');
-    const descriptor = fs.openSync(source, 'r');
-    const bytes = Buffer.allocUnsafe(1024 * 1024);
-    const hash = crypto.createHash('sha256');
-    try {
-      let position = 0, count;
-      while ((count = fs.readSync(descriptor, bytes, 0, bytes.length, position)) > 0) {
-        if (position + count > MAX_FLA_BYTES) throw new Error('素材 FLA 过大，当前插入上限为 512 MB');
-        hash.update(bytes.subarray(0, count));
-        position += count;
-      }
-    } finally { fs.closeSync(descriptor); }
-    if (hash.digest('hex') !== request.asset.hash) throw new Error('素材哈希不匹配，不能插入');
+    const linked = request.asset.linked === true;
+    verifyBytes(source, request.asset.hash, linked ? this.verifyLinkedRequest(request, source) : null);
+    validateDelivery(request, Date.now());
     const prepared = { version: 2, requestId: request.requestId, managedRoot: localURI(this.root), asset: { id: request.asset.id, hash: request.asset.hash, name: request.asset.name, sourceURI: localURI(source) } };
+    if (linked) {
+      prepared.asset.linked = true;
+      prepared.trustedSourceURI = localURI(source);
+    }
     if (request.asset.kind === 'image') prepared.asset.kind = 'image';
     if (['stage-drop', 'image-import'].includes(request.delivery)) Object.assign(prepared, { delivery: request.delivery, createdAt: request.createdAt, expiresAt: request.expiresAt, targetDocumentId: request.targetDocumentId });
     return prepared;

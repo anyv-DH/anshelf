@@ -21,13 +21,13 @@ function samePath(first, second) {
   return path.relative(path.resolve(first), path.resolve(second)) === '';
 }
 
-// Explicit copies are editable identities. Unknown files may deduplicate only
-// against normal imports, never arbitrarily pick a same-byte independent copy.
-function importedAsset(assets, root, source, hash, kind) {
-  const candidates = assets.filter(item => (item.kind || 'fla') === kind);
-  return candidates.find(item => samePath(path.resolve(root, item.managedPath), source))
-    || candidates.find(item => item.hash === hash && item.sourcePaths.some(file => samePath(file, source)))
-    || candidates.find(item => !item.independentCopy && item.hash === hash);
+function assetFile(root, asset) {
+  return asset.linkedPath || path.resolve(root, asset.managedPath);
 }
 
-module.exports = { copyName, samePath, importedAsset };
+function pathKey(file) {
+  const absolute = path.resolve(file);
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+}
+
+module.exports = { copyName, assetFile, pathKey, samePath };

@@ -1,5 +1,14 @@
 # Test plan
 
+0.4.0 用 tests/original-paths.test.cjs、storage-migration.test.cjs、storage-location.test.cjs、storage-usage.test.cjs、relink.test.cjs 和 cep-linked.test.cjs 核验原件、失败重试、历史、冲突和跨盘路径。运行 node scripts/storage-ui-e2e.cjs 验证小窗整理。实机用独立工程分别验证 AN 的打开保存、拖拽、粘贴和音频插入。
+
+- 本机命令：`node --test tests/local-agent.test.cjs` 验证请求编号、一次执行、只允许已公布的工具和保留原件。`node scripts/local-agent-ui-e2e.cjs` 验证真正的 Windows 调用、恢复窗口、全库搜索、改名和归类；使用隔离库。
+
+## 本机 Agent 接口（0.4.0）
+
+- `node --test tests/agent-access.test.cjs`：隔离库验证 MCP 握手、鉴权和撤销、浏览器来源拒绝、端口占用恢复、工具参数白名单、分类和标签可持久写入、重复导入不改分类、目录越界及 Windows 目录联接拦截。
+- 构建后运行 `node scripts/agent-access-ui-e2e.cjs`：真实 Electron 独立配置与库，替换文件夹选择器返回值及剪贴板捕获；运行实际复制出来的 Windows PowerShell 命令，验证工具清单、导入后素材卡可见及断开使旧密钥失效。
+
 ## 0.3.26 统一面板、音频常用与配色
 
 - 浏览器使用真实本地 WAV／MP3 音频验证时长；宿主替身切换 24、25、30 fps 和无文档，验证按文档重算、取整、未知时长与实际 6px 滚动条。验证常用跨重开排序，不计入失败插入。

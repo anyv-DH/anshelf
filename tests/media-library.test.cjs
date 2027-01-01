@@ -5,6 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { Library } = require('../core/library.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 async function fixture(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-media-library-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
@@ -12,20 +13,25 @@ async function fixture(t) {
   const root = path.join(base, 'library');
   return { sources, root, library: await Library.open(root) };
 }
-test('audio import builds a searchable persistent library, preserving bytes and deduplicating', async t => {
+test('audio import builds a searchable persistent library keyed by source path', async t => {
   const { sources, root, library } = await fixture(t);
   for (const [name, bytes] of [['击打.WAV', 'sound-a'], ['另一个.wav', 'sound-a'], ['风.mp3', 'sound-b'], ['人物.fla', 'fla'], ['ignored.txt', 'text']]) await fs.writeFile(path.join(sources, name), bytes);
   const before = await fs.stat(path.join(sources, '击打.WAV'));
   const result = await library.importPaths([sources], { mode: 'audio' });
-  assert.equal(result.added, 2); assert.equal(result.duplicates, 1);
+  assert.equal(result.added, 3); assert.equal(result.duplicates, 0);
   assert.deepEqual(result.failed, []);
   for (const asset of library.snapshot().assets) {
     assert.equal(asset.kind, 'audio'); assert.equal(asset.assetType, 'audio');
     assert.equal(asset.previewStatus, 'none'); assert.equal(asset.previewPath, null);
     assert.ok(['.wav', '.mp3'].includes(asset.extension));
-    assert.equal(path.extname(asset.managedPath), asset.extension);
+    assert.equal(asset.managedPath, null);
+    assert.equal(path.extname(asset.linkedPath).toLowerCase(), asset.extension);
+    assert.deepEqual(asset.sourcePaths, [asset.linkedPath]);
+    assert.equal(library.assetPath(asset.id), asset.linkedPath);
   }
-  const sound = result.assets.find(a => a.sourcePaths.length === 2);
+  assert.deepEqual(await fs.readdir(path.join(root, 'assets')), []);
+  const sound = result.assets.find(a => a.originalName === '击打.WAV');
+  assert.equal(sound.hash, result.assets.find(a => a.originalName === '另一个.wav').hash);
   const category = await library.createCategory('打击音效');
   await library.assignCategory([sound.id], category.id);
   await library.updateAsset(sound.id, { favorite: true, tags: ['击打'] });
@@ -96,7 +102,9 @@ test('invalid import modes fail before importing and legacy records receive defa
   const { root, library, sources } = await fixture(t);
   const file = path.join(sources, '旧.fla'); await fs.writeFile(file, 'legacy');
   for (const mode of ['gif', '', null, {}]) await assert.rejects(library.importPaths([file], { mode }), /导入类型/);
-  const asset = (await library.importPaths([file])).assets[0];
+  const asset = await writeLegacyManagedLibrary(root, file, {}, {
+    categories: library.snapshot().categories, taxonomyVersion: 2,
+  });
   const state = JSON.parse(await fs.readFile(path.join(root, 'library.json'), 'utf8'));
   for (const key of ['kind', 'assetType', 'extension']) delete state.assets[0][key];
   for (const category of state.categories) delete category.pinned;

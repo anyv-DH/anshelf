@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 安屿动画. Licensed under Apache-2.0; see NOTICE. */
-/** AnShelf guarded receiver. Opens the one managed FLA directly and never stages a copy.
+/** AnShelf guarded receiver. Opens the verified FLA directly.
  * Native Animate compatibility is verified separately for each supported host.
  */
 function AnShelfCurrentDocumentInfoForLibrary() {
@@ -44,12 +44,12 @@ function AnShelfCurrentDocumentForLibrary(confirmedDocumentId) {
     return AnShelfJSON(result);
 }
 
-function AnShelfInsertWhole(requestJson, trustedRootURI) {
-    var target = null, source = null, oldLayer = 0, oldFrame = 0, request = null;
+function AnShelfInsertWhole(requestJson, trustedRootURI, trustedSourceURI) {
+    var target = null, source = null, oldLayer = null, oldFrame = null, request = null;
     var result = { version: 1, ok: false };
     try {
         request = AnShelfParseJSON(requestJson);
-        AnShelfValidateRequest(request, trustedRootURI);
+        AnShelfValidateRequest(request, trustedRootURI, false, trustedSourceURI);
         result.requestId = request.requestId;
         result.assetId = request.asset.id;
         var prefix = "AnShelf/" + request.asset.hash;
@@ -57,9 +57,10 @@ function AnShelfInsertWhole(requestJson, trustedRootURI) {
         var activeTarget = fl.getDocumentDOM();
         if (!activeTarget) throw new Error("请先打开要插入素材的 AN 文档");
         if (request.delivery === "stage-drop" && activeTarget.id !== request.targetDocumentId) throw new Error("拖拽目标文档已切换或关闭，请回到原文档重新拖入");
+        if (activeTarget.pathURI && AnShelfURI(activeTarget.pathURI) === AnShelfURI(request.asset.sourceURI)) throw new Error("当前文档就是素材源文档，请切换到接收素材的文档");
         target = activeTarget;
         var rootItem = AnShelfFindItem(target.library, rootName);
-        if (!rootItem && AnShelfSourceIsOpen(request.asset.sourceURI)) throw new Error("素材文件已经在 AN 打开，请先关闭该素材文档再粘贴，避免改动当前编辑文档");
+        var openDocuments = rootItem ? null : AnShelfOpenDocuments(request.asset.sourceURI);
         var targetTimeline = AnShelfStageTimeline(target);
         oldLayer = targetTimeline.currentLayer;
         oldFrame = targetTimeline.currentFrame;
@@ -80,7 +81,11 @@ function AnShelfInsertWhole(requestJson, trustedRootURI) {
             }
             var openedSource = fl.openDocument(request.asset.sourceURI);
             if (!openedSource || openedSource === target) throw new Error("无法直接打开素材库中的 FLA");
-            if (!openedSource.pathURI || AnShelfURI(openedSource.pathURI) !== AnShelfURI(request.asset.sourceURI)) throw new Error("AN 打开的文档不是素材库中的受管理 FLA");
+            for (var p = 0; p < openDocuments.length; p++) {
+                var previous = openDocuments[p];
+                if (previous === openedSource || typeof previous.id === "number" && previous.id === openedSource.id) throw new Error("素材文件已经在 AN 打开，请先关闭该素材文档再粘贴");
+            }
+            if (!openedSource.pathURI || AnShelfURI(openedSource.pathURI) !== AnShelfURI(request.asset.sourceURI)) throw new Error("AN 打开的 FLA 路径与请求不一致");
             source = openedSource;
             AnShelfNamespaceLibrary(source.library, prefix + "/source");
             var scenes = AnShelfCollectScenes(source, prefix);
@@ -117,19 +122,19 @@ function AnShelfInsertWhole(requestJson, trustedRootURI) {
         if (target) {
             try {
                 fl.setActiveWindow(target);
-                target.getTimeline().currentLayer = oldLayer;
-                target.getTimeline().currentFrame = oldFrame;
+                if (oldLayer !== null) target.getTimeline().currentLayer = oldLayer;
+                if (oldFrame !== null) target.getTimeline().currentFrame = oldFrame;
             } catch (restoreError) { result.warning = "请切回原目标文档检查插入结果"; }
         }
     }
     return AnShelfJSON(result);
 }
 
-function AnShelfImportImage(requestJson, trustedRootURI) {
+function AnShelfImportImage(requestJson, trustedRootURI, trustedSourceURI) {
     var result = { version: 1, ok: false };
     try {
         var request = AnShelfParseJSON(requestJson);
-        AnShelfValidateRequest(request, trustedRootURI, true);
+        AnShelfValidateRequest(request, trustedRootURI, true, trustedSourceURI);
         result.requestId = request.requestId; result.assetId = request.asset.id;
         var target = fl.getDocumentDOM();
         if (!target || target.id !== request.targetDocumentId) throw new Error("图片目标文档已切换或关闭，请返回原文档重新导入");
@@ -232,23 +237,36 @@ function AnShelfCheckAudioPosition(target, timeline, layer, frame, request, root
     return false;
 }
 
-function AnShelfInsertAudio(requestJson, trustedRootURI) {
+function AnShelfInsertAudio(requestJson, trustedRootURI, trustedSourceURI) {
     var result = { version: 1, ok: false }, target, timeline, library, frame, layer;
     var importedName = null, item = null, splitFrom = null, bindingAttempted = false, stagedURI = null;
     try {
         var request = AnShelfParseJSON(requestJson);
-        AnShelfRequireInside(request.sourceURI, trustedRootURI, "assets/");
-        var relative = AnShelfURI(request.sourceURI).substring(AnShelfURI(trustedRootURI).length + 8);
-        var segments = relative.split("/"), filename = segments[segments.length - 1];
-        var managed = /^[a-f0-9]{64}\.(wav|mp3)$/.test(relative);
-        var copy = segments.length === 2 && /^[a-f0-9-]{36}$/.test(segments[0]) && /^[^:\x00-\x1f]+\.(wav|mp3)$/.test(filename);
-        if ((!managed && !copy) || !FLfile.exists(request.sourceURI)) throw new Error("库中缺少可插入的 WAV 或 MP3 文件");
+        var filename, soundKey;
+        if (request.linked === true) {
+            AnShelfRequireLinkedSource(request.sourceURI, trustedSourceURI, trustedRootURI);
+            if (!/^[a-zA-Z0-9-]{1,80}$/.test(request.id || "") || !/^[a-f0-9]{64}$/.test(request.hash || "") || !/\.(wav|mp3)$/i.test(request.sourceURI)) throw new Error("无效的原文件音频");
+            filename = decodeURIComponent(request.sourceURI.substring(request.sourceURI.lastIndexOf("/") + 1));
+            soundKey = request.hash + "-" + filename.substring(filename.lastIndexOf(".") + 1).toLowerCase();
+        } else {
+            if (request.linked !== undefined && request.linked !== false || trustedSourceURI) throw new Error("无效的音频路径类型");
+            AnShelfRequireInside(request.sourceURI, trustedRootURI, "assets/");
+            var relative = AnShelfURI(request.sourceURI).substring(AnShelfURI(trustedRootURI).length + 8);
+            var segments = relative.split("/");
+            filename = segments[segments.length - 1];
+            var managed = /^[a-f0-9]{64}\.(wav|mp3)$/.test(relative);
+            var copy = segments.length === 2 && /^[a-f0-9-]{36}$/.test(segments[0]) && /^[^:\x00-\x1f]+\.(wav|mp3)$/.test(filename);
+            if (!managed && !copy) throw new Error("库中缺少可插入的 WAV 或 MP3 文件");
+            soundKey = copy ? segments[0] : relative.replace(/\./g, "-");
+        }
+        if (!FLfile.exists(request.sourceURI)) throw new Error("库中缺少可插入的 WAV 或 MP3 文件");
         target = fl.getDocumentDOM();
         if (!target) throw new Error("请先在 AN 中打开文档，并将播放头移到目标帧");
+        if (request.linked === true && target.id !== request.targetDocumentId) throw new Error("音频目标文档已切换或关闭，请重新插入");
         timeline = target.getTimeline(); library = target.library;
         frame = timeline.currentFrame; layer = timeline.currentLayer;
         if (!AnShelfCheckAudioPosition(target, timeline, layer, frame, request, trustedRootURI, result, false)) return AnShelfJSON(result);
-        var folder = "AnShelfAudio/" + (copy ? segments[0] : relative.replace(/\./g, "-")), before = {}, i;
+        var folder = "AnShelfAudio/" + soundKey, before = {}, i;
         for (i = 0; i < library.items.length; i++) {
             var existing = library.items[i];
             before["$" + existing.name.toLowerCase()] = true;
@@ -256,7 +274,7 @@ function AnShelfInsertAudio(requestJson, trustedRootURI) {
         }
         if (!item) {
             var importURI = request.sourceURI;
-            if (before["$" + filename]) {
+            if (before["$" + filename.toLowerCase()]) {
                 // Animate imports by basename at the library root. Use a unique local
                 // copy only when that name already belongs to another library item.
                 var scratch = AnShelfAudioScratchDirectory(trustedRootURI, request.audioCheck);
@@ -344,14 +362,16 @@ function AnShelfStageTimeline(doc) {
     throw new Error("无法退出元件编辑模式，请手动返回当前场景舞台再插入");
 }
 
-function AnShelfSourceIsOpen(sourceURI) {
+function AnShelfOpenDocuments(sourceURI) {
     if (!fl.documents || typeof fl.documents.length !== "number") throw new Error("无法确认素材是否已在 AN 打开，请重启新版 AN 面板后重试");
-    var expected = AnShelfURI(sourceURI);
+    var expected = AnShelfURI(sourceURI), documents = [];
     for (var i = 0; i < fl.documents.length; i++) {
         var document = fl.documents[i];
-        if (document && document.pathURI && AnShelfURI(document.pathURI) === expected) return true;
+        if (!document) continue;
+        if (document.pathURI && AnShelfURI(document.pathURI) === expected) throw new Error("素材文件已经在 AN 打开，请先关闭该素材文档再粘贴，避免改动当前编辑文档");
+        documents.push(document);
     }
-    return false;
+    return documents;
 }
 
 function AnShelfPrepareFrame(timeline, layer, frame) {
@@ -447,7 +467,7 @@ function AnShelfBuildRoot(doc, prefix, scenes) {
     return AnShelfFindItem(doc.library, rootName);
 }
 
-function AnShelfValidateRequest(request, trustedRootURI, image) {
+function AnShelfValidateRequest(request, trustedRootURI, image, trustedSourceURI) {
     if (!request || request.version !== 2 || !request.asset || !/^[A-Za-z0-9-]{1,80}$/.test(request.requestId || "")) throw new Error("无效的插入请求");
     if (request.delivery !== undefined) {
         if (request.delivery !== (image ? "image-import" : "stage-drop") || typeof request.targetDocumentId !== "number" || !isFinite(request.targetDocumentId) || request.targetDocumentId < 0 || request.targetDocumentId > 9007199254740991 || Math.floor(request.targetDocumentId) !== request.targetDocumentId
@@ -458,16 +478,30 @@ function AnShelfValidateRequest(request, trustedRootURI, image) {
     } else if (request.expiresAt !== undefined || request.targetDocumentId !== undefined) throw new Error("舞台拖拽请求缺少传递方式");
     if (!/^[a-f0-9]{64}$/.test(request.asset.hash || "")) throw new Error("无效的素材哈希");
     if (AnShelfURI(request.managedRoot) !== AnShelfURI(trustedRootURI)) throw new Error("素材库根目录不匹配");
-    AnShelfRequireInside(request.asset.sourceURI, trustedRootURI, "assets/");
+    if (request.asset.linked === true) {
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(request.asset.id || "")) throw new Error("无效的素材编号");
+        AnShelfRequireLinkedSource(request.asset.sourceURI, trustedSourceURI, trustedRootURI);
+    } else {
+        if (request.asset.linked !== undefined && request.asset.linked !== false || trustedSourceURI) throw new Error("无效的素材路径类型");
+        AnShelfRequireInside(request.asset.sourceURI, trustedRootURI, "assets/");
+    }
     if (image ? request.asset.kind !== "image" || request.delivery !== "image-import" || !/\.(png|jpg|jpeg)$/i.test(request.asset.sourceURI) : request.asset.kind === "image" || !/\.fla$/i.test(request.asset.sourceURI)) throw new Error("插入素材格式无效");
-    if (!FLfile.exists(request.asset.sourceURI)) throw new Error("素材库中的 FLA 不存在");
+    if (!FLfile.exists(request.asset.sourceURI)) throw new Error("素材文件不存在");
 }
 
 function AnShelfURI(value) {
     if (typeof value !== "string" || !/^file:\/\/\//i.test(value)) throw new Error("无效的本地文件 URI");
     var decoded = decodeURIComponent(value).replace(/\\/g, "/");
     if (/(^|\/)\.\.?($|\/)/.test(decoded) || decoded.indexOf("\x00") >= 0) throw new Error("路径不能包含目录跳转");
-    return decoded.replace(/\/+$/, "").toLowerCase();
+    return decoded.replace(/^(file:\/\/\/[a-z]):\//i, "$1|/").replace(/\/+$/, "").toLowerCase();
+}
+
+function AnShelfRequireLinkedSource(value, trustedSourceURI, root) {
+    if (typeof value !== "string" || value !== trustedSourceURI || !/^file:\/\/\/[a-z]\|\/[^?#]+$/i.test(value)
+        || /\\|%(?:2f|5c)/i.test(value)) throw new Error("原文件 URI 未经面板校验");
+    var normalized = AnShelfURI(value), relative = normalized.substring("file:///C|/".length);
+    if (!relative || /[<>:"|?*\x00-\x1f]|(^|\/)(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:[ .\/]|$)|[ .](?:\/|$)|\/\//i.test(relative)
+        || normalized === AnShelfURI(root) || normalized.indexOf(AnShelfURI(root) + "/") === 0) throw new Error("原文件 URI 不安全");
 }
 
 function AnShelfRequireInside(value, root, folder) {

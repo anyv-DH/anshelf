@@ -39,7 +39,8 @@ test('JSFL image import refuses a switched document and imports once without sav
   const doc = { id:42,width:800,height:600,library,timelines:[timeline],getTimeline:()=>timeline,selectNone(){this.selection=[];},importFile(uri,toLibrary){calls.push(['import',uri,toLibrary]);items.push({name:'test.png',itemType:'bitmap'});},addItem(point,item){calls.push(['add',item.name]);this.selection=[{x:0,y:0,left:0,top:0,width:80,height:60}];return true;} };
   const sandbox = { fl:{getDocumentDOM:()=>doc},FLfile:{exists:()=>true},Date,JSON,isFinite,decodeURIComponent };
   vm.createContext(sandbox); vm.runInContext(code,sandbox);
-  const r={version:2,requestId:'test',createdAt:Date.now(),expiresAt:Date.now()+5000,targetDocumentId:43,delivery:'image-import',managedRoot:'file:///C|/lib',asset:{id:'picture',kind:'image',name:'test',hash:'a'.repeat(64),sourceURI:'file:///C|/lib/assets/test.png'}};
+  const createdAt=Date.now();
+  const r={version:2,requestId:'test',createdAt,expiresAt:createdAt+5000,targetDocumentId:43,delivery:'image-import',managedRoot:'file:///C|/lib',asset:{id:'picture',kind:'image',name:'test',hash:'a'.repeat(64),sourceURI:'file:///C|/lib/assets/test.png'}};
   assert.equal(JSON.parse(sandbox.AnShelfImportImage(JSON.stringify(r),r.managedRoot)).ok,false); assert.deepEqual(calls,[]);
   r.targetDocumentId=42;
   const result=JSON.parse(sandbox.AnShelfImportImage(JSON.stringify(r),r.managedRoot));assert.equal(result.ok,true,result.error);

@@ -18,14 +18,15 @@ test('image imports stay ready without FLA work and duplicate into a chosen cate
   const original=(await host.api.importPaths([source],{mode:'image'})).assets[0];
   await host.queue.idle();assert.deepEqual(f.renders,[]);
   const snapshot=await host.api.snapshot();assert.match(snapshot.assets[0].previewUrl,/anshelf:\/\/preview\//);
-  const managed=host.library.assetPath(original.id);
-  const reimport=await host.api.importPaths([managed],{mode:'image'});assert.equal(reimport.added,0);
+  const linked=host.library.assetPath(original.id);assert.equal(linked,await fs.realpath(source));
+  const reimport=await host.api.importPaths([linked],{mode:'image'});assert.equal(reimport.added,0);
   const category=host.library.snapshot().categories.find(item=>item.systemKey==='scene');
   const copied=await host.api.duplicateInFolder(original.id,{categoryId:category.id});
   assert.equal(copied.cancelled,false);assert.equal(host.library.getAsset(copied.assetId).categoryId,category.id);
   assert.equal(host.library.getAsset(original.id).categoryId,null);assert.deepEqual(await fs.readFile(source),png);
   await host.api.revealInFolder(original.id);assert.equal(f.revealed.at(-1),source);
-  await fs.rm(source);await host.api.revealInFolder(original.id);assert.equal(f.revealed.at(-1),managed);
+  await fs.rm(source);await assert.rejects(host.api.revealInFolder(original.id),/失效|不存在/);
+  await host.api.revealInFolder(copied.assetId);assert.equal(f.revealed.at(-1),copied.file);
   assert.deepEqual(f.renders,[]);
 });
 test('image actions guard disconnected import and FLA-only paths, permit native image dragging',async t=>{
@@ -47,7 +48,7 @@ test('image import and scene group methods are exposed by the host and preload w
   assert.equal((await host.api.snapshot()).sceneGroups[0].id,group.id);
   await host.api.updateSceneGroup(group.id,{name:'房间'});
   assert.equal((await host.api.snapshot()).sceneGroups[0].name,'房间');
-  host.bridge.status();await fs.writeFile(path.join(host.root,'bridge/status.json'),JSON.stringify({version:1,updatedAt:Date.now(),busy:false,documentId:42,capabilities:{directSource:1,imageImport:1}}));
+  host.bridge.status();await fs.writeFile(path.join(host.root,'bridge/status.json'),JSON.stringify({version:1,updatedAt:Date.now(),busy:false,documentId:42,capabilities:{directSource:1,imageImport:1,linkedSource:1}}));
   assert.equal((await host.api.send(a.id)).delivery,'image-import');
   await host.api.deleteSceneGroup(group.id);assert.deepEqual((await host.api.snapshot()).sceneGroups,[]);
   const preload=await fs.readFile(path.join(__dirname,'../desktop/preload.cjs'),'utf8');

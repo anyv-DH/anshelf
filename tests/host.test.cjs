@@ -7,8 +7,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { createHost } = require('../desktop/host.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
-test('rebuilding a preview changes its URL while preserving the managed file path', async t => {
+test('rebuilding a preview changes its URL while preserving the linked file path', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-host-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'weapon.fla');
@@ -20,6 +21,7 @@ test('rebuilding a preview changes its URL while preserving the managed file pat
   await host.api.retryPreview(first.id);
   await host.queue.idle();
   const second = (await host.api.snapshot()).assets[0];
+  assert.equal(second.linkedPath, first.linkedPath);
   assert.equal(second.previewPath, first.previewPath);
   assert.notEqual(second.previewUrl, first.previewUrl);
   assert.equal(second.previewStatus, 'ready');
@@ -61,8 +63,9 @@ test('opening an asset in Animate edits its single managed file and rejects inva
   const source = path.join(base, 'original.fla');
   await fs.writeFile(source, 'original-data');
   const opened = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
   await host.queue.idle();
   const asset = host.library.snapshot().assets[0];
   assert.equal(await host.api.openInAnimate(asset.id), true);
@@ -94,8 +97,9 @@ test('opening an asset in Animate keeps a safe basename and reuses one managed f
   const source = path.join(base, '都市人物_女主角.fla');
   await fs.writeFile(source, 'original-data');
   const opened = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
   const asset = host.library.snapshot().assets[0];
   await Promise.all([host.api.openInAnimate(asset.id), host.api.openInAnimate(asset.id)]);
   assert.equal(opened.length, 2);
@@ -155,7 +159,7 @@ test('sidecar-only and audio imports never request Animate startup', async t => 
   await host.queue.idle();
 });
 
-test('Animate saves update the managed asset, preview, and stage payload without opening extra copies', async t => {
+test('Animate saves update the linked FLA, preview, and stage payload without copying the original', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-editable-open-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'original.fla');
@@ -172,18 +176,19 @@ test('Animate saves update the managed asset, preview, and stage payload without
   const asset = host.library.snapshot().assets[0];
   await host.api.openInAnimate(asset.id);
   const initialFile = host.library.assetPath(asset.id);
+  assert.equal(initialFile, await fs.realpath(source));
   await fs.writeFile(initialFile, 'saved-in-animate');
   await host.api.openInAnimate(asset.id);
   assert.equal(opened[0], opened[1]);
   const updated = host.library.getAsset(asset.id);
   assert.notEqual(updated.hash, asset.hash);
   assert.equal(await fs.readFile(host.library.assetPath(asset.id), 'utf8'), 'saved-in-animate');
-  assert.deepEqual(await fs.readdir(path.join(host.root, 'assets')), [asset.id]);
-  assert.deepEqual(await fs.readdir(path.dirname(host.library.assetPath(asset.id))), ['original.fla']);
+  assert.deepEqual(await fs.readdir(path.join(host.root, 'assets')), []);
+  assert.deepEqual((await fs.readdir(base)).sort(), ['library', 'original.fla']);
   assert.equal(updated.previewStatus, 'pending');
   await host.queue.idle();
   assert.equal(host.library.getAsset(asset.id).previewStatus, 'ready');
-  assert.equal(await fs.readFile(source, 'utf8'), 'original-bytes');
+  assert.equal(await fs.readFile(source, 'utf8'), 'saved-in-animate');
   const reopenedFiles = [];
   const reopenedHost = await createHost({ root: libraryRoot, render: async () => ({ previewPath: null }), openInAnimate: async file => { reopenedFiles.push(file); return true; } });
   await reopenedHost.api.openInAnimate(asset.id);
@@ -195,7 +200,7 @@ test('Animate saves update the managed asset, preview, and stage payload without
   await assert.rejects(fs.access(path.join(host.root, 'opened')), { code: 'ENOENT' });
 });
 
-test('reveals an existing original FLA before falling back to the managed copy', async t => {
+test('reveals only the active linked FLA even if another path has identical bytes', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-reveal-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const first = path.join(base, 'first.fla'), second = path.join(base, 'second.fla');
@@ -203,41 +208,42 @@ test('reveals an existing original FLA before falling back to the managed copy',
   await fs.writeFile(second, 'same-bytes');
   const revealed = [];
   const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); return true; } });
-  await host.api.importPaths([first, second]);
+  const imported = await host.api.importPaths([first, second]);
   await host.queue.idle();
-  const asset = host.library.snapshot().assets[0];
+  const [asset, other] = imported.assets;
   assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'original' });
   assert.equal(revealed.at(-1), first);
   await fs.rm(first);
-  assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'original' });
+  await assert.rejects(host.api.revealInFolder(asset.id), /失效|不存在/);
+  assert.deepEqual(revealed, [first]);
+  assert.deepEqual(await host.api.revealInFolder(other.id), { location: 'original' });
   assert.equal(revealed.at(-1), second);
   await fs.rm(second);
-  assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'managed' });
-  assert.equal(revealed.at(-1), host.library.assetPath(asset.id));
-  assert.equal(await fs.readFile(host.library.assetPath(asset.id), 'utf8'), 'same-bytes');
+  await assert.rejects(host.api.revealInFolder(other.id), /失效|不存在/);
+  assert.deepEqual(revealed, [first, second]);
 });
 
-test('revealInFolder rejects invalid IDs, linked originals and missing managed files', async t => {
+test('revealInFolder rejects invalid IDs and uses a managed file even when its recorded original is linked', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-reveal-invalid-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'source.fla'), linkedDirectory = path.join(base, 'linked'), linked = path.join(linkedDirectory, 'source.fla');
   await fs.writeFile(source, 'immutable');
   await fs.symlink(base, linkedDirectory, process.platform === 'win32' ? 'junction' : 'dir');
   const revealed = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); return true; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source, { sourcePaths: [linked] });
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); return true; } });
   await host.queue.idle();
   const asset = host.library.state.assets[0];
-  asset.sourcePaths = [linked];
   for (const id of [null, '', '../outside', 'unknown-id', source, [asset.id], { id: asset.id }]) await assert.rejects(host.api.revealInFolder(id), /素材|ID/);
   assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'managed' });
-  assert.equal(revealed.length, 1);
+  assert.deepEqual(revealed, [host.library.assetPath(asset.id)]);
   await fs.rm(host.library.assetPath(asset.id));
   await assert.rejects(host.api.revealInFolder(asset.id), /不存在|受管理/);
   assert.deepEqual(await fs.readFile(source, 'utf8'), 'immutable');
 });
 
-test('revealInFolder ignores malformed, relative and non-file original paths', async t => {
+test('revealInFolder ignores legacy source hints and selects the same managed file as Animate', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-reveal-types-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'original.FLA'), text = path.join(base, 'document.txt'), directory = path.join(base, 'directory.fla');
@@ -245,13 +251,16 @@ test('revealInFolder ignores malformed, relative and non-file original paths', a
   await fs.writeFile(text, 'not-an-asset');
   await fs.mkdir(directory);
   const revealed = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); } });
-  await host.api.importPaths([source]);
+  const opened = [];
+  const root = path.join(base, 'library');
+  const sourcePaths = [null, {}, 123, 'relative.fla', source + '\0', text, directory, source];
+  const asset = await writeLegacyManagedLibrary(root, source, { sourcePaths });
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); }, openInAnimate: async file => opened.push(file) });
   await host.queue.idle();
-  const asset = host.library.state.assets[0];
-  asset.sourcePaths = [null, {}, 123, 'relative.fla', source + '\0', text, directory, source];
-  assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'original' });
-  assert.deepEqual(revealed, [source]);
+  await host.api.openInAnimate(asset.id);
+  assert.deepEqual(await host.api.revealInFolder(asset.id), { location: 'managed' });
+  assert.notEqual(opened[0], source);
+  assert.deepEqual(revealed, opened);
 });
 
 test('revealInFolder uses native filesystem visibility instead of Electron virtual ASAR files', async t => {
@@ -267,27 +276,36 @@ test('revealInFolder uses native filesystem visibility instead of Electron virtu
     if (file === path.dirname(virtual) || file === archive) return { isFile: () => false, isDirectory: () => true, isSymbolicLink: () => false };
     return fs.lstat(file);
   } };
-  const nativeFs = { promises: { lstat: async file => { nativeQueries.push(file); return fs.lstat(file); } } };
+  const nativeFs = { promises: { ...fs, lstat: async file => { nativeQueries.push(file); return fs.lstat(file); } } };
+  const bridge = require('../core/bridge.cjs');
   const module = { exports: {} };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/host.cjs'), 'utf8'), {
     module, __dirname: path.join(__dirname, '../desktop'), process: { versions: { electron: '44.7.0' } },
-    require: name => name === 'node:fs/promises' ? electronFs : name === 'original-fs' ? nativeFs : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name),
+    require(name) {
+      if (name === 'node:fs/promises') return electronFs;
+      if (name === 'original-fs') return nativeFs;
+      if (name === '../core/bridge.cjs') return {
+        ...bridge,
+        resolveAssetPath: (root, asset) => asset.linkedPath === virtual ? virtual : bridge.resolveAssetPath(root, asset),
+      };
+      return name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name);
+    },
   });
   const host = await module.exports.createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async file => { revealed.push(file); } });
   await host.api.importPaths([source]);
   await host.queue.idle();
   const asset = host.library.state.assets[0];
-  asset.sourcePaths = [virtual];
-  assert.equal((await host.api.revealInFolder(asset.id)).location, 'managed');
+  Object.assign(asset, { linkedPath: virtual, sourcePaths: [virtual] });
+  await assert.rejects(host.api.revealInFolder(asset.id), /不存在|失效|路径/);
   assert.ok(nativeQueries.includes(virtual));
-  assert.deepEqual(revealed, [host.library.assetPath(asset.id)]);
+  assert.deepEqual(revealed, []);
   const actualDirectory = path.join(base, 'real.asar'), actualSource = path.join(actualDirectory, 'original.fla');
   await fs.mkdir(actualDirectory);
   await fs.writeFile(actualSource, 'real-directory-original');
-  asset.sourcePaths = [actualSource];
+  Object.assign(asset, { linkedPath: actualSource, sourcePaths: [actualSource] });
   assert.equal((await host.api.revealInFolder(asset.id)).location, 'original');
   assert.equal(revealed.at(-1), actualSource);
-  assert.ok(nativeQueries.includes(actualDirectory));
+  assert.ok(nativeQueries.includes(actualSource));
 });
 
 test('revealing an original file does not modify its bytes or metadata', async t => {
@@ -309,17 +327,17 @@ test('revealing an original file does not modify its bytes or metadata', async t
   assert.equal(await fs.readFile(host.library.assetPath(snapshot.assets[0].id), 'utf8'), 'immutable-original');
 });
 
-test('revealInFolder rejects unsafe managed fallbacks instead of opening arbitrary paths', async t => {
+test('revealInFolder rejects unsafe managed paths and does not open recorded originals', async t => {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-reveal-fallback-'));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const source = path.join(base, 'original.fla');
   await fs.writeFile(source, 'immutable-original');
   let reveals = 0;
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), revealFile: async () => { reveals++; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), revealFile: async () => { reveals++; } });
   await host.queue.idle();
   const asset = host.library.state.assets[0];
-  asset.sourcePaths = [];
   asset.managedPath = '../original.fla';
   await assert.rejects(host.api.revealInFolder(asset.id), /路径|受管理/);
   await fs.symlink(base, path.join(host.root, 'assets/link'), process.platform === 'win32' ? 'junction' : 'dir');
@@ -327,7 +345,7 @@ test('revealInFolder rejects unsafe managed fallbacks instead of opening arbitra
   await assert.rejects(host.api.revealInFolder(asset.id), /链接|路径|受管理/);
   asset.managedPath = 'assets/document.txt';
   await fs.writeFile(path.join(host.root, asset.managedPath), 'text');
-  await assert.rejects(host.api.revealInFolder(asset.id), /FLA|受管理/);
+  await assert.rejects(host.api.revealInFolder(asset.id), /格式|FLA|受管理/);
   assert.equal(reveals, 0);
 });
 
@@ -350,8 +368,9 @@ test('a linked managed edit directory cannot redirect Animate outside the librar
   await fs.writeFile(source, 'original-bytes');
   await fs.mkdir(outside);
   let opens = 0;
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), openInAnimate: async () => { opens++; return true; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), openInAnimate: async () => { opens++; return true; } });
   await host.queue.idle();
   const asset = host.library.snapshot().assets[0];
   await fs.symlink(outside, path.join(host.root, 'assets', asset.id), process.platform === 'win32' ? 'junction' : 'dir');
@@ -366,8 +385,9 @@ test('concurrent first opens all target the single managed file', async t => {
   const source = path.join(base, 'original.fla');
   await fs.writeFile(source, 'original-bytes');
   const opened = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
-  await host.api.importPaths([source]);
+  const root = path.join(base, 'library');
+  await writeLegacyManagedLibrary(root, source);
+  const host = await createHost({ root, render: async () => ({ previewPath: null }), openInAnimate: async file => { opened.push(file); return true; } });
   await host.queue.idle();
   const asset = host.library.snapshot().assets[0];
   await Promise.all(Array.from({ length: 8 }, () => host.api.openInAnimate(asset.id)));
@@ -422,21 +442,26 @@ test('sandbox preload exposes fixed desktop controls through the existing IPC ch
   assert.equal(shelf.revealFile, undefined);
 });
 
-test('desktop IPC rejects non-string method names before property-key coercion', async () => {
+test('desktop IPC rejects non-string method names before property-key coercion', async t => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-ipc-profile-'));
+  t.after(() => fs.rm(appData, { recursive: true, force: true }));
   const app = new EventEmitter();
-  Object.assign(app, { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), getVersion: () => '0.3.8', getPath: () => 'C:\\AppData', getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
-  let window, handler;
+  Object.assign(app, { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), getVersion: () => '0.3.8', getPath: () => appData, getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
+  let window, handler, storageHandler;
   class FakeWindow {
-    constructor() { window = this; this.webContents = { setWindowOpenHandler() {}, on() {} }; }
+    constructor() { window = this; this.webContents = { mainFrame: {}, setWindowOpenHandler() {}, on() {} }; }
     loadFile() { return Promise.resolve(); }
   }
   let imports = 0;
   const api = { snapshot: async () => 'snapshot-ok', revealInFolder: async id => ({ location: 'original', id }), importPaths: async () => { imports++; return true; } };
-  const electron = { app, BrowserWindow: FakeWindow, dialog: { showErrorBox: (title, error) => { throw new Error(title + error); } }, ipcMain: { on() {}, handle: (channel, callback) => { if (channel === 'shelf:call') handler = callback; else assert.ok(['shelf:update-check', 'shelf:update-open', 'shelf:project-open', 'shelf:getSkin', 'shelf:selectSkin', 'shelf:updateSkin', 'shelf:resetSkin', 'shelf:plugin-status', 'shelf:plugin-install', 'shelf:update-download', 'shelf:update-cancel', 'shelf:update-launch', 'shelf:update-reveal', 'shelf:chooseImportFiles', 'shelf:chooseImportFolder', 'shelf:stage-dropped-files', 'shelf:importSelectedPaths', 'shelf:cancelImportSelection', 'shelf:watched-folders'].includes(channel)); } }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: {}, nativeImage: {}, net: {} };
-  const context = { require: name => name === 'electron' ? electron : name === './host.cjs' ? { createHost: async () => ({ api, library: {} }) } : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) } : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true } : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name), __dirname: path.join(__dirname, '../desktop'), process: { env: {}, resourcesPath: 'C:\\resources' }, URL, Response };
+  const electron = { app, BrowserWindow: FakeWindow, dialog: { showErrorBox: (title, error) => { throw new Error(title + error); } }, ipcMain: { on() {}, handle: (channel, callback) => { if (channel === 'shelf:call') handler = callback; else if (channel === 'shelf:storage') storageHandler = callback; else assert.ok(['shelf:update-check', 'shelf:update-open', 'shelf:project-open', 'shelf:getSkin', 'shelf:selectSkin', 'shelf:updateSkin', 'shelf:resetSkin', 'shelf:plugin-status', 'shelf:plugin-install', 'shelf:update-download', 'shelf:update-cancel', 'shelf:update-launch', 'shelf:update-reveal', 'shelf:chooseImportFiles', 'shelf:chooseImportFolder', 'shelf:stage-dropped-files', 'shelf:importSelectedPaths', 'shelf:cancelImportSelection', 'shelf:watched-folders', 'shelf:agent-access'].includes(channel)); } }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: {}, nativeImage: {}, net: {} };
+  const context = { require: name => name === 'electron' ? electron : name === './host.cjs' ? { createHost: async ({ root }) => ({ api, library: { root } }) } : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) } : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true } : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name), __dirname: path.join(__dirname, '../desktop'), process: { env: { ANSHELF_DATA_DIR: path.join(app.getPath('appData'),'AnShelf') }, resourcesPath: 'C:\\resources' }, URL, Response };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   const event = { sender: window.webContents };
+  assert.equal(typeof storageHandler, 'function');
+  await assert.rejects(storageHandler({ sender: {}, senderFrame: window.webContents.mainFrame }, 'status'), /不允许/);
+  await assert.rejects(storageHandler({ sender: window.webContents, senderFrame: {} }, 'status'), /不允许/);
   assert.equal(await handler(event, 'snapshot', []), 'snapshot-ok');
   assert.deepEqual(await handler(event, 'revealInFolder', ['known-asset']), { location: 'original', id: 'known-asset' });
   for (const method of ['importPaths', ['importPaths'], { toString: () => 'importPaths' }, ['snapshot'], null]) await assert.rejects(handler(event, method, []), /不允许/);
@@ -461,8 +486,10 @@ test('category APIs forward parent IDs and preserve omitted rename parent', asyn
 });
 
 test('frameless desktop callbacks apply theme, window controls and propagate native open failures', async t => {
+  const appData = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-window-profile-'));
+  t.after(() => fs.rm(appData, { recursive: true, force: true }));
   const app = new EventEmitter();
-  Object.assign(app, { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), getVersion: () => '0.3.8', getPath: () => 'C:\\AppData', getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
+  Object.assign(app, { requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(), getVersion: () => '0.3.8', getPath: () => appData, getAppPath: () => path.join(__dirname, '..'), isPackaged: false, quit() {} });
   let options, callbacks, window;
   class FakeWindow {
     constructor(value) { options = value; window = this; this.maximized = false; this.webContents = { setWindowOpenHandler() {}, on() {} }; }
@@ -480,7 +507,7 @@ test('frameless desktop callbacks apply theme, window controls and propagate nat
   let openError = '', revealError = false, openCalls = [], spawnCalls = [], revealed = [];
   const launchProcess = (executable, args, options) => { spawnCalls.push({ executable, args, options }); const child = new EventEmitter(); child.unref = () => {}; queueMicrotask(() => child.emit('spawn')); return child; };
   const electron = { app, BrowserWindow: FakeWindow, dialog: { showErrorBox: (title, error) => { throw new Error(title + error); } }, ipcMain: { on() {}, handle() {} }, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, session: { defaultSession: { webRequest: { onBeforeRequest() {} } } }, shell: { openPath: async file => { openCalls.push(file); return openError; }, showItemInFolder: file => { if (revealError) throw new Error('Explorer failed'); revealed.push(file); } }, nativeImage: {}, net: {} };
-  const context = { require: name => name === 'electron' ? electron : name === 'node:child_process' ? { spawn: launchProcess } : name === './host.cjs' ? { createHost: async value => { callbacks = value; return { api: {}, library: {} }; } } : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) } : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true } : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name), __dirname: path.join(__dirname, '../desktop'), process: { env: {}, resourcesPath: 'C:\\resources', platform: process.platform }, URL, Response };
+  const context = { require: name => name === 'electron' ? electron : name === 'node:child_process' ? { spawn: launchProcess } : name === './host.cjs' ? { createHost: async value => { callbacks = value; return { api: {}, library: { root: value.root } }; } } : name === './skin.cjs' ? { createSkinController: async () => ({}) } : name === './document-import.cjs' ? { createDocumentImportReceiver: async () => ({ close() {} }) } : name === './previews.cjs' ? { createRenderer: () => async () => ({}) } : name === './gif-poster.cjs' ? { createGifPoster: () => async () => true } : name.startsWith('./') ? require('../desktop/' + name.slice(2)) : require(name), __dirname: path.join(__dirname, '../desktop'), process: { env: { ANSHELF_DATA_DIR: path.join(app.getPath('appData'),'AnShelf') }, resourcesPath: 'C:\\resources', platform: process.platform }, URL, Response };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(options.frame, false);

@@ -9,11 +9,16 @@ const { Library } = require('../core/library.cjs');
 
 async function fixture(t, options = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-independent-copy-'));
-  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  let host;
+  t.after(async () => {
+    host?.close();
+    await host?.queue.idle();
+    await fs.rm(base, { recursive: true, force: true });
+  });
   const source = path.join(base, '人物.fla');
   await fs.writeFile(source, 'original saved bytes');
   const revealed = [], opened = [];
-  const host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }),
+  host = await createHost({ root: path.join(base, 'library'), render: async () => ({ previewPath: null }),
     revealFile: async file => revealed.push(file), openInAnimate: async file => opened.push(file), ...options });
   const imported = await host.api.importPaths([source]);
   await host.queue.idle();
@@ -47,7 +52,7 @@ test('confirmed copy appears as a new independent card with one new payload and 
   assert.equal(copy.liked, false);
   assert.equal(result.file, host.library.assetPath(copy.id));
   assert.deepEqual(revealed, [result.file]);
-  assert.equal((await payloads(host.root)).length, 2, 'exactly one new managed FLA');
+  assert.deepEqual(await payloads(host.root), [path.relative(path.join(host.root, 'assets'), result.file)]);
   assert.deepEqual((await fs.readdir(path.dirname(source))).sort(), ['library', '人物.fla']);
   assert.deepEqual(host.library.getAsset(asset.id), original);
   const reopened = await Library.open(host.root);
@@ -72,7 +77,7 @@ test('editing the copied FLA and re-adding it from AN changes only that copy', a
   assert.equal(await fs.readFile(source, 'utf8'), 'original saved bytes');
   assert.deepEqual(host.library.getAsset(asset.id), original);
   assert.notEqual(host.library.getAsset(copy.id).hash, original.hash);
-  assert.equal((await payloads(host.root)).length, 2);
+  assert.equal((await payloads(host.root)).length, 1);
 });
 
 test('removing either same-byte record and undoing keeps both independent identities', async t => {
@@ -86,7 +91,7 @@ test('removing either same-byte record and undoing keeps both independent identi
   }
 });
 
-test('ordinary imports still deduplicate while reimporting a known copy does not absorb it into its original', async t => {
+test('reimporting a known copy keeps its ID and an identical file at another path gets a new ID', async t => {
   const { host, asset, source, base } = await fixture(t);
   const result = await host.api.duplicateInFolder(asset.id);
   assert.ok(result.assetId, 'copy identity is returned');
@@ -96,9 +101,11 @@ test('ordinary imports still deduplicate while reimporting a known copy does not
   const external = path.join(base, '另一个同内容.fla');
   await fs.copyFile(source, external);
   const imported = await host.api.importPaths([external]);
-  assert.equal(imported.added, 0);
-  assert.equal(imported.assets[0].id, asset.id);
-  assert.equal(host.library.snapshot().assets.length, 2);
+  assert.equal(imported.added, 1);
+  assert.notEqual(imported.assets[0].id, asset.id);
+  assert.notEqual(imported.assets[0].id, result.assetId);
+  assert.equal(imported.assets[0].linkedPath, await fs.realpath(external));
+  assert.equal(host.library.snapshot().assets.length, 3);
 });
 
 test('a copied preview remains independent when the original preview is overwritten', async t => {
@@ -130,7 +137,7 @@ test('explicit managed-file reimport applies selected settings while retaining i
   assert.deepEqual(configured.categoryIds, [category.id]);
   assert.equal(host.library.getAsset(asset.id).assetType, 'ordinary');
   assert.equal(host.library.snapshot().assets.length, 2);
-  assert.equal((await payloads(host.root)).length, 2);
+  assert.equal((await payloads(host.root)).length, 1);
 });
 
 test('explicit audio reimport applies its folder but recursive or unregistered library files stay excluded', async t => {
@@ -179,8 +186,9 @@ test('unknown same-byte files cannot randomly attach to a copy when the original
   assert.equal(host.library.snapshot().assets.length, 2);
   await host.queue.idle();
   await host.api.undo();
-  assert.equal(host.library.snapshot().assets.length, 2, 'ordinary restore may merge ordinary reimport, never the copy');
-  assert.ok(host.library.getAsset(result.assetId));
+  assert.deepEqual(new Set(host.library.snapshot().assets.map(item => item.id)), new Set([
+    asset.id, result.assetId, added.assetId,
+  ]));
 });
 
 test('effect copies inherit 2K and classification, audio copies remain audio without FLA rendering', async t => {

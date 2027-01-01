@@ -357,7 +357,7 @@
         normalizeImportOptions = receiver.documentImportOptions;
         var appData = nodeRequire('process').env.APPDATA;
         if (!appData) throw new Error('无法定位 Windows AppData');
-        queue = new receiver.Queue(path.join(appData, 'AnShelf'));
+        queue = new receiver.Queue(path.join(appData, 'AnShelf'), { resolveLocation: true });
         refreshTheme();
     } catch (error) {
         if (settingsWindow) {
@@ -492,9 +492,11 @@
         try {
             prepared = queue.prepare(request);
             var scriptURI = localURI(path.join(extension, 'insert-whole.jsfl'));
+            var trustedSource = prepared.trustedSourceURI ? ',' + JSON.stringify(prepared.trustedSourceURI) : '';
+            delete prepared.trustedSourceURI;
             var requestJSON = JSON.stringify(prepared);
             var entryPoint = prepared.asset.kind === 'image' ? 'AnShelfImportImage' : 'AnShelfInsertWhole';
-            var code = '(function(){try{return fl.runScript(' + JSON.stringify(scriptURI) + ',' + JSON.stringify(entryPoint) + ',' + JSON.stringify(requestJSON) + ',' + JSON.stringify(prepared.managedRoot) + ');}catch(e){return "{\\"version\\":1,\\"ok\\":false,\\"error\\":\\"JSFL加载失败\\"}";}})();';
+            var code = '(function(){try{return fl.runScript(' + JSON.stringify(scriptURI) + ',' + JSON.stringify(entryPoint) + ',' + JSON.stringify(requestJSON) + ',' + JSON.stringify(prepared.managedRoot) + trustedSource + ');}catch(e){return "{\\"version\\":1,\\"ok\\":false,\\"error\\":\\"JSFL加载失败\\"}";}})();';
             api.evalScript(code, function (response) {
                 var result;
                 try {

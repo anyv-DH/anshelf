@@ -84,15 +84,17 @@ test('oversized folder leaves every image imported and reports an explicit ungro
   assert.deepEqual(library.snapshot().sceneGroups, []); assert.equal(result.grouping.skipped, 201);
   assert.match(result.grouping.warnings.join(' '), /200/);
 });
-test('asset and folder grouping index commit fails atomically and removes newly created managed files', async t => {
+test('asset and folder grouping index commit fails atomically with no changes to the original or library files', async t => {
   const { library, image } = await setup(t), file = await image('原子/a.png');
   const index = path.join(library.root, 'library.json'), before = await fs.readFile(index);
+  const original = await fs.readFile(file);
   const beforeFiles = (await fs.readdir(library.root, { recursive: true })).sort(), rename = fs.rename;
   fs.rename = async (from, to) => { if (to === index) throw new Error('folder grouping commit failed'); return rename(from, to); };
   try { await assert.rejects(library.importPaths([file], { mode: 'image', groupByFolder: true }), /grouping commit failed/); }
   finally { fs.rename = rename; }
   assert.deepEqual(await fs.readFile(index), before); assert.deepEqual(library.snapshot().assets, []); assert.deepEqual(library.snapshot().sceneGroups, []);
   assert.deepEqual((await fs.readdir(library.root, { recursive: true })).sort(), beforeFiles);
+  assert.deepEqual(await fs.readFile(file), original);
 });
 test('native selections pass the explicit image grouping flag and host persists groups without renderer paths', async t => {
   const { base, source, image } = await setup(t); await image('下层/a.png'); await image('下层/b.png');

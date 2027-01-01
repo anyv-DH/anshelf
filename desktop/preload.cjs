@@ -43,6 +43,13 @@ shelf.onWindowActivity=listener=>{
 };
 for(const method of ['getSkin','selectSkin','updateSkin','resetSkin'])shelf[method]=(...args)=>ipcRenderer.invoke('shelf:'+method,...args);
 shelf.watchedFolders=(action,id)=>ipcRenderer.invoke('shelf:watched-folders',action,id);
+shelf.agentAccess=action=>ipcRenderer.invoke('shelf:agent-access',action);
+shelf.onAgentSearch=listener=>{
+  if(typeof listener!=='function')throw new Error('搜索回调无效');
+  const handler=(_event,query)=>listener(query);
+  ipcRenderer.on('shelf:agent-search',handler);
+  return()=>ipcRenderer.removeListener('shelf:agent-search',handler);
+};
 shelf.startDrag=id=>{ipcRenderer.send('shelf:start-drag',id);};
 shelf.beginStageDrag=id=>ipcRenderer.invoke('shelf:begin-stage-drag',id);
 shelf.endStageDrag=token=>ipcRenderer.invoke('shelf:end-stage-drag',token);
@@ -65,5 +72,11 @@ shelf.onImportNotice=listener=>{
   const handler=(_event,message)=>listener(String(message));
   ipcRenderer.on('shelf:import-notice',handler);
   return()=>ipcRenderer.removeListener('shelf:import-notice',handler);
+};
+shelf.storage=(action,id)=>ipcRenderer.invoke('shelf:storage',action,id);
+shelf.onStorageProgress=listener=>{
+  const handler=(_event,value)=>listener(value);
+  ipcRenderer.on('shelf:storage-progress',handler);
+  return()=>ipcRenderer.removeListener('shelf:storage-progress',handler);
 };
 contextBridge.exposeInMainWorld('shelf',Object.freeze(shelf));

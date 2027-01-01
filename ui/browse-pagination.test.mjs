@@ -25,6 +25,23 @@ test('scroll browsing exposes the same bounded page controls as fixed browsing',
   } finally { fixture.dispose(); }
 });
 
+test('a missing original keeps its preview card and offers to relink the same asset', () => {
+  const fixture = workspace();
+  try {
+    fixture.state.snapshot.assets = [{
+      id: 'lost-original', name: '走路循环', extension: '.fla', assetType: 'ordinary',
+      linkedPath: 'D:\\素材\\走路循环.fla', managedPath: null, sourceMissing: true,
+      previewUrl: 'anshelf://preview/lost-original', previewStatus: 'ready',
+    }];
+    renderGrid(fixture.state);
+    const card = fixture.nodes['#asset-grid'].innerHTML;
+    assert.match(card, /data-action="relink-source" data-id="lost-original"[^>]*>[\s\S]*?原文件失效/);
+    assert.match(card, /data-action="zoom-preview" data-id="lost-original"/);
+    assert.match(card, /anshelf:\/\/preview\/lost-original/);
+    assert.match(card, /data-action="open-animate"[^>]* disabled/);
+  } finally { fixture.dispose(); }
+});
+
 test('scroll browsing replaces each page instead of retaining all previous pages', () => {
   const fixture = workspace();
   try {

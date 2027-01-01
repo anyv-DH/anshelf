@@ -27,7 +27,7 @@ export const ONBOARDING_STEPS = Object.freeze([
   { title: '导入素材', kicker: '一个入口，按素材选择', demo: 'import',
     lead: '点击顶部“导入素材”，选择普通 FLA、特效、音频或图片；也可以把文件直接拖进窗口。',
     points: ['普通 FLA 生成静态预览，特效 FLA 生成动态预览；音频可试听，图片显示本地画面。', '拖入后先配置素材类型、分类与适用的预览分辨率，确认后再导入。', '图片可勾选“一个文件夹作为一个分组”。按图片直接所在的小文件夹分别分组，父文件夹里的图片另成一组。'],
-    note: '导入会保留原始文件；图片组合只是归类，不会把多个角度合成或切换成一个画面。' },
+    note: '导入只记录原文件路径。文件移动后，可从素材卡片重新定位。' },
   { title: '分类与项目', kicker: '按类型整理，也能按一部剧汇集', demo: 'categories',
     lead: '默认顶层包括人物、背景、表情、道具、特效、动物异兽、音效和 BGM，您也可以新建顶层分类。',
     points: ['选择顶层后，再选择下一层分类；旁边的添加按钮可继续创建子分类。', '点击“新建项目”，把一部剧需要的跨类型素材放在一起。同一素材可加入多个分类或项目，不用复制原文件。', '搜索用于查找素材，点赞与收藏帮助您快速回到常用内容。'],
@@ -39,7 +39,7 @@ export const ONBOARDING_STEPS = Object.freeze([
   { title: '放进 AN', kicker: '先连接当前文档，再发送素材', demo: 'animate',
     lead: '从“工具 → 检查更新”点击“一键安装／更新 AN 插件”，再在 Adobe Animate 中打开安安素材管理器扩展面板。',
     points: ['请保持 AN 扩展面板打开，并打开需要接收素材的文档；安装插件后按提示重新打开扩展面板。', '图片可点击“导入 AN”，也可以拖入 AN。FLA 可使用“粘贴到舞台”，按接收面板提示完成操作。', '未连接、文档不合适、插件过旧或导入失败时，请查看实际提示，再按原因处理。'],
-    note: '发送前请确认 AN 中当前打开的是要接收素材的文档；软件不会自动保存或关闭 AN。' },
+    note: '对于按原路径导入的 FLA，「打开原文件」和「文件位置」指向同一份文件，在 AN 中保存会写入原文件。' },
   { title: '按习惯浏览', kicker: '让预览和分页适合您', demo: 'browse',
     lead: '固定浏览和滚动浏览都按页显示。滚动只浏览当前页，翻页后再看下一批素材。',
     points: ['每页数量可自动适屏，也可选择预设或自定义数量；固定模式会按窗口容量封顶，避免内容挤出屏幕。', '网格可选择每行 7 个或 8 个等密度；小窗口会自动减少列数。', '“工具 → 外观与布局”提供新版／经典版和六套配色；预览底色可选透明网格、纯白、浅灰或深灰。'],
@@ -121,7 +121,7 @@ export function mountOnboarding({ document, preferences, canOpen = () => true, o
   function close(status, action) {
     if (!opened || disposed) return;
     opened = false; pending = false;
-    if (status === 'completed' || preferences.get().status !== 'completed') preferences.setStatus(status);
+    if (status && (status === 'completed' || preferences.get().status !== 'completed')) preferences.setStatus(status);
     restoreTools(); if (dialog.open) dialog.close(); position.update(); restoreFocus();
     try { if (action) onAction(action); } finally { onClose(); }
   }
@@ -155,6 +155,7 @@ export function mountOnboarding({ document, preferences, canOpen = () => true, o
   render();
   return {
     consider() { if (disposed || considered) return; considered = true; pending = preferences.shouldShow(); resume(); },
+    dismissForNavigation() { considered = true; pending = false; close(null); },
     resume, open, pending: () => pending, isPending: () => pending, isOpen: () => opened,
     dispose() {
       if (disposed) return; disposed = true; opened = false; pending = false;

@@ -1,9 +1,9 @@
 /* Copyright (c) 2026 安屿动画. Licensed under Apache-2.0; see NOTICE. */
 const fs = require('node:fs/promises'), path = require('node:path'), crypto = require('node:crypto');
-const { resolveManagedPath } = require('../core/bridge.cjs');
+const { resolveManagedPath, resolveAssetPath } = require('../core/bridge.cjs');
 const { sha256 } = require('../core/files.cjs');
 async function prepareImageTransfer(root, asset, convertToPng) {
-  const source = resolveManagedPath(root, asset.managedPath, 'assets');
+  const source = resolveAssetPath(root, asset);
   if ((await fs.stat(source)).size > 50 * 1024 * 1024) throw new Error('图片过大，导入 AN 的上限为 50 MB');
   if (!['.webp', '.gif'].includes(asset.extension)) return { file: source, asset };
   if (typeof convertToPng !== 'function') throw new Error('当前环境无法转换此图片，请改用 PNG 或 JPG');
@@ -15,6 +15,6 @@ async function prepareImageTransfer(root, asset, convertToPng) {
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const canonical = resolveManagedPath(root, relative, 'assets');
   if (await sha256(canonical) !== hash) throw new Error('图片转换缓存校验失败，请检查素材库');
-  return { file: canonical, asset: { ...asset, hash, managedPath: relative, extension: '.png' } };
+  return { file: canonical, asset: { ...asset, linkedPath: null, hash, managedPath: relative, extension: '.png' } };
 }
 module.exports = { prepareImageTransfer };

@@ -6,19 +6,20 @@ const path = require('node:path');
 const os = require('node:os');
 const { createHost } = require('../desktop/host.cjs');
 const { resolveManagedPath } = require('../core/bridge.cjs');
+const { writeLegacyManagedLibrary } = require('./legacy-managed-fixture.cjs');
 
 async function fixture(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'anshelf-preview-missing-'));
   const source = path.join(base, '手忙脚乱.fla'), root = path.join(base, 'library');
   const original = Buffer.from('isolated-effect-original');
   await fs.writeFile(source, original);
+  const asset = await writeLegacyManagedLibrary(root, source, { assetType: 'effect' });
   let renders = 0;
   const host = await createHost({ root, render: async asset => {
     renders++;
     resolveManagedPath(root, asset.managedPath, 'assets');
     return { previewPath: null, previewFormat: 'png' };
   } });
-  const asset = (await host.api.importPaths([source], { mode: 'effect' })).assets[0];
   await host.queue.idle();
   const managed = path.join(root, asset.managedPath);
   t.after(async () => { host.close(); await host.queue.idle(); await fs.rm(base, { recursive: true, force: true }); });

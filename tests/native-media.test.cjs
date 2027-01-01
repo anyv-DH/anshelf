@@ -160,7 +160,7 @@ test('desktop integrates streaming media, safe poster lookup, mode filters and a
     if (name.startsWith('./')) return require(path.join(__dirname, '../desktop', name));
     if (name.startsWith('../')) return require(path.join(__dirname, '../desktop', name));
     return require(name);
-  }, __dirname: path.join(__dirname, '../desktop'), process: { env: {}, resourcesPath: '/resources' }, URL, Response };
+  }, __dirname: path.join(__dirname, '../desktop'), process: { env: { ANSHELF_DATA_DIR: path.join(app.getPath('appData'),'AnShelf') }, resourcesPath: '/resources' }, URL, Response };
   vm.runInNewContext(await fs.readFile(path.join(__dirname, '../desktop/main.cjs'), 'utf8'), context);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(privileged[0].privileges.stream, true);

@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
-const { resolveManagedPath } = require('../core/bridge.cjs');
+const { resolveAssetPath } = require('../core/bridge.cjs');
 const AUDIO_MIME = { '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.flac': 'audio/flac' };
 
 function byteRange(value, size) {
@@ -31,8 +31,8 @@ async function createMediaResponse(request, library) {
     if (!['GET', 'HEAD'].includes(method)) return new Response('', { status: 405, headers: { Allow: 'GET, HEAD' } });
     const asset = library.getAsset(id);
     if (!asset || asset.kind !== 'audio' || !Object.hasOwn(AUDIO_MIME, asset.extension) || !/^[a-f0-9]{64}$/.test(asset.hash)) return new Response('', { status: 404 });
-    const file = resolveManagedPath(library.root, asset.managedPath, 'assets');
-    if (path.basename(file) !== `${asset.hash}${asset.extension}`) return new Response('', { status: 404 });
+    const file = resolveAssetPath(library.root, asset);
+    if (!asset.linkedPath && !asset.independentCopy && path.basename(file) !== `${asset.hash}${asset.extension}`) return new Response('', { status: 404 });
     const stat = await fs.promises.stat(file);
     const range = byteRange(request.headers?.get('Range') ?? null, stat.size);
     if (!range) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${stat.size}`, 'Accept-Ranges': 'bytes' } });
